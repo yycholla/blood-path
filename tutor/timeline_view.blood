@@ -1,5 +1,11 @@
 namespace tutor
 
+// Which page of the skill screen is open. The history filters share a layout.
+priv const SKILL_HISTORY: u64 = 0
+priv const SKILL_PENDING: u64 = 1
+priv const SKILL_WARNINGS: u64 = 2
+priv const SKILL_MAP: u64 = 3
+
 priv fn timeline_mark(k: Knowledge, tag: str) -> str {
     if k.teaches.contains(tag) { return "T" }
     if k.assesses.contains(tag) { return "A" }
@@ -98,12 +104,14 @@ priv fn timeline_view(s: Desk, mut v: ui.View<Action>) {
     let step = (v.width()-214.0-2.0*outer)/s.items.len().to_f32()
     v.col("timeline",ui.Box { h: .Fill, gap: 12.0, pad: ui.Insets.xy(outer,20.0), style: v.style(ui.Style { bg: .Some(paper()) }) }) { mut v =>
         v.row("controls",ui.Box { gap: 10.0, align: .Center }) { mut v =>
-            action(mut v,s.print,"all","All skills",s.filter == 0,.Filter(0))
-            action(mut v,s.print,"pending","Awaiting assessment",s.filter == 1,.Filter(1))
-            action(mut v,s.print,"gaps","Warnings  ${s.issues.len()}",s.filter == 2,.Filter(2))
+            action(mut v,s.print,"map","Skill map",s.filter == SKILL_MAP,.Filter(SKILL_MAP))
+            action(mut v,s.print,"all","Practice history",s.filter == SKILL_HISTORY,.Filter(SKILL_HISTORY))
+            action(mut v,s.print,"pending","Awaiting assessment",s.filter == SKILL_PENDING,.Filter(SKILL_PENDING))
+            action(mut v,s.print,"gaps","Warnings  ${s.issues.len()}",s.filter == SKILL_WARNINGS,.Filter(SKILL_WARNINGS))
             v.space()
             v.text("earned","${s.known.len()} learned   ${s.proof.len()} assessed & passed",plain)
         }
+        if s.filter == SKILL_MAP { map_view(s,v.width()-2.0*outer,mut v); return }
         let hint = skill_hint(s,mut v)
         v.row("legend",ui.Box { gap: 15.0, h: .Fixed(25.0), align: .Center }) { mut v =>
             if !hint.is_empty() { v.text("hint",hint,plain) }
@@ -130,8 +138,8 @@ priv fn timeline_view(s: Desk, mut v: ui.View<Action>) {
             }
         }
         v.scroll("track${s.filter}",ui.Box { h: .Fill, gap: 1.0 }) { mut v =>
-            if s.filter == 2 {
-                if s.issues.is_empty() { v.text("none","No curriculum warnings. Every skill has a later assessment.",plain) }
+            if s.filter == SKILL_WARNINGS {
+                if s.issues.is_empty() { v.text("none","No curriculum warnings. Every skill is declared, linked to a concept and assessed later.",plain) }
                 for j in 0..s.issues.len() {
                     let issue = s.issues[j]
                     let prev = if issue.previous > 0 { "${issue.previous} → " } else { "" }
@@ -139,7 +147,7 @@ priv fn timeline_view(s: Desk, mut v: ui.View<Action>) {
                 }
             } else {
                 for tag in s.tags {
-                    if s.filter == 1 && s.proof.contains(tag) { continue }
+                    if s.filter == SKILL_PENDING && s.proof.contains(tag) { continue }
                     skill_line(s,tag,step,mut v)
                 }
             }

@@ -61,13 +61,24 @@ Or run ./learn in one terminal and open the file it shows in another. The tutor 
 
 A computer follows the instructions you save. Blood checks that those instructions make sense and turns them into something the computer can run. A compiler error means Blood could not prepare your program. Start with the first location it reports. A failed assertion means the program ran and its answer disagreed with an example. Read both values and trace the calculation.
 
-## Skill timeline
+## Skill map
 
-Open **Skill timeline** in the desktop header or run `./learn timeline`. Read left to right across the numbered module ranges. Choose a skill to see each lesson and every relationship, then click a lesson to open its editor. Return with **Back to lesson**. The **Awaiting assessment** filter includes skills with no passing assessment yet.
+Open **Skill map** in the desktop header or run `./learn timeline`. Each star is a lesson that teaches one or more skills. Lessons run from left to right in course order, so every link points forward. Return with **Back to lesson**.
 
-Hover over a point to see the lesson title and all its roles. Click the point to open the lesson directly. The row label shows L for an earned introduction or A for at least one currently passing assessment. The colored marks on the timeline show what the curriculum asks of you. A red star introduces a skill, a mint star assesses it, + reinforces it, a white point uses it and r requires it. When roles overlap the first in this order wins. The detailed list shows all roles. A pass checks the exercise's observable results. It cannot prove which technique you used or whether you solved it independently.
+- Hover over a skill to trace it. The pale path leads back through the concepts it builds on. The red path leads to the skills that grow from it. A dashed blue line marks a skill the lesson uses without extending the idea.
+- Click a skill to keep it selected. The panel below lists its links and the practice lessons that need it. Click a skill there to move the trace, or a practice lesson to open it.
+- A mint star is learned and assessed. A white star is learned. A red star is ready to start, because you have learned everything it requires. A dim star comes later.
 
-Run `./learn audit` or `./learn audit --output json` for course-wide warnings. The audit flags a missing earlier foundation, no later reuse, no later assessment, ten or more intervening lessons without use, and more than three new skills in one lesson. Only a use, expansion, assessment or teaching event counts toward spacing. The audit measures gaps between events and does not treat the end of the course as another event. Repair invalid manifests or unreachable prerequisites first if the catalog cannot load.
+**Practice history** shows every lesson that touches a skill, one row per skill. Choose a skill to list its lessons and every relationship. Hover over a point to see the lesson title and all its roles. Click the point to open the lesson directly. **Awaiting assessment** keeps the rows with no passing assessment yet.
+
+In the history, the row label shows L for an earned introduction or A for at least one currently passing assessment. A red star introduces a skill, a mint star assesses it, + reinforces it, a white point uses it and r requires it. When roles overlap the first in this order wins. The detailed list shows all roles. A pass checks the exercise's observable results. It cannot prove which technique you used or whether you solved it independently.
+
+Run `./learn audit` or `./learn audit --output json` for course-wide warnings.
+
+- Coverage warnings flag a missing earlier foundation, no later reuse, no later assessment, ten or more intervening lessons without use, and more than three new skills in one lesson. Only a use, expansion, assessment or teaching event counts toward spacing. The audit measures gaps between events and does not treat the end of the course as another event.
+- Link warnings flag an undeclared skill, which a lesson uses without requiring it directly or through another requirement, a concept not required, which a lesson expands without requiring, and no concept link, where a lesson has requirements but none of them leads to its new skill.
+
+Repair invalid manifests or unreachable prerequisites first if the catalog cannot load.
 
 ## Trace skills from the terminal
 
@@ -160,7 +171,7 @@ utilizes = ["#strings", "#integers"]
 assesses = []
 ```
 
-Requires describes assumed knowledge. Missing tags show a warning and a lesson that covers them. Teaches lists skills credited on a successful tutor check. Expands identifies concepts reinforced in a new context. Utilizes records a skill used in the work. Assesses identifies a skill targeted by a later check. Only requires affects readiness. The JSON tree includes utilizes and assesses edges and a demonstrated array derived from the latest passing assessments.
+Requires describes assumed knowledge. Missing tags show a warning and a lesson that covers them. Teaches lists skills credited on a successful tutor check. Expands identifies concepts reinforced in a new context. In an exercise it names the concepts the new skill grows from, and the skill map draws a link for each one. List a skill the example merely happens to use, such as a number type, under utilizes instead. Utilizes records a skill used in the work. Assesses identifies a skill targeted by a later check. Only requires affects readiness. The JSON tree includes utilizes and assesses edges and a demonstrated array derived from the latest passing assessments.
 
 Each folder holds one learner's exercises and progress. Start with a clean course copy for another learner. Practice counts toward completion and records no new tags. The first tutor check creates .progress/progress.json. Each result stores the relative lesson path, latest pass status, and teaching tags from the last successful check. Failed retries preserve earned knowledge. Only lessons currently in the catalog count toward skills. Reading a solution or running blood test outside the tutor does not change progress.
 

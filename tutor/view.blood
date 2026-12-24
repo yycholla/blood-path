@@ -388,7 +388,7 @@ priv fn draw(s: Desk, mut v: ui.View<Action>) {
             v.on_click(.Home)
             if !s.timeline && !s.home { lesson_track(s,mut v) }
             v.space()
-            if advent_day(s.items[s.idx].relative) == 0 { action(mut v,s.print,"timeline",if s.timeline { "Back to lesson" } else { "Skill timeline" },s.timeline,.Timeline) }
+            if advent_day(s.items[s.idx].relative) == 0 { action(mut v,s.print,"timeline",if s.timeline { "Back to lesson" } else { "Skill map" },s.timeline,.Timeline) }
             v.text("progress","$done / ${s.items.len()}",ink(mut v,13.0,grey(180)))
             if v.width() >= 1460.0 && !s.home {
                 print_progress(mut v,s.print,"track",125.0,done.to_f32()/s.items.len().to_f32())

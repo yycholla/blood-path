@@ -46,7 +46,8 @@ priv struct Desk {
     priv menu: bool = false
     priv timeline: bool = false
     priv skill: str = ""
-    priv filter: u64 = 0
+    priv filter: u64 = SKILL_MAP
+    priv links: Vec<SkillLink> = []
     priv tags: Vec<str> = []
     priv known: Vec<str> = []
     priv proof: Vec<str> = []
@@ -515,7 +516,7 @@ priv fn update(mut s: Desk, move msg: Action, move cmds: ui.Cmds<Action>) -> ui.
             s.timeline = !s.timeline
             if s.timeline { refresh_timeline(mut s) }
         }
-        .Filter(n) => { s.filter = n; s.skill = "" }
+        .Filter(n) => s.filter = n
         .Skill(tag) => s.skill = move tag
         .Topic(tag) => { s.topic = if s.topic == tag { "" } else { move tag } }
         .Open(i) => {
@@ -718,4 +719,8 @@ priv fn refresh_timeline(mut s: Desk) {
     s.known = learned(s.items,s.progress)
     s.proof = demonstrated(s.items,s.progress)
     s.issues = audit(s.items)
+    s.links = skill_links(s.items)
+    // Start from the skill on the desk. A practice lesson keeps the last trace.
+    let taught = s.items[s.idx].spec.knowledge.teaches
+    if !taught.is_empty() { s.skill = taught[0].clone() }
 }

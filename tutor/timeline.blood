@@ -33,6 +33,45 @@ priv fn inspect_skill(items: [Lesson], tag: str, mut issues: Vec<Finding>) {
     if first > 0 && !assessed { issues.push(Finding { tag: tag.clone(), kind: "unassessed", lesson: first, previous: 0 }) }
 }
 
+// Everything a lesson may assume. A requirement brings along whatever its own
+// teaching lesson required, so nobody has to list the whole ancestry.
+priv fn assumed(items: [Lesson], i: u64) -> Vec<str> {
+    let out = items[i].spec.knowledge.r#requires.clone()
+    let cursor: u64 = 0
+    while cursor < out.len() {
+        let tag = out[cursor].clone()
+        for j in 0..i {
+            let k = items[j].spec.knowledge
+            if k.teaches.contains(tag) { add_tags(mut out,k.r#requires) }
+        }
+        cursor += 1
+    }
+    out
+}
+
+// The map draws an exercise's requirements and expansions literally. Check
+// that each lesson declares what it leans on and which concept it grows from.
+priv fn inspect_links(items: [Lesson], i: u64, mut issues: Vec<Finding>) {
+    let k = items[i].spec.knowledge
+    let base = assumed(items,i)
+    let taught: Vec<str> = []
+    for j in 0..i { add_tags(mut taught,items[j].spec.knowledge.teaches) }
+    let needs: Vec<str> = []
+    add_tags(mut needs,k.utilizes)
+    add_tags(mut needs,k.assesses)
+    for tag in needs {
+        // A skill nobody has taught yet is already a missing foundation.
+        if !taught.contains(tag) || k.teaches.contains(tag) || base.contains(tag) { continue }
+        issues.push(Finding { tag: tag.clone(), kind: "undeclared skill", lesson: i+1, previous: 0 })
+    }
+    for tag in k.expands {
+        if !k.r#requires.contains(tag) { issues.push(Finding { tag: tag.clone(), kind: "concept not required", lesson: i+1, previous: 0 }) }
+    }
+    if !k.teaches.is_empty() && !k.r#requires.is_empty() && k.expands.is_empty() {
+        issues.push(Finding { tag: std.text.join(k.teaches," "), kind: "no concept link", lesson: i+1, previous: 0 })
+    }
+}
+
 priv fn audit(items: [Lesson]) -> Vec<Finding> {
     let issues: Vec<Finding> = []
     for tag in all_tags(items) { inspect_skill(items, tag, mut issues) }
@@ -41,6 +80,7 @@ priv fn audit(items: [Lesson]) -> Vec<Finding> {
         if tags.len() > 3 {
             issues.push(Finding { tag: std.text.join(tags, " "), kind: "overloaded", lesson: i+1, previous: 0 })
         }
+        inspect_links(items,i,mut issues)
     }
     issues
 }
@@ -87,4 +127,28 @@ test "audit catches missing foundations, orphans, gaps and overloads" {
     let state = Progress { version: 1, results: [Evidence { lesson: "test", passed: true, learned: [] }] }
     assert demonstrated(items,state) == ["#a"]
     assert learned(items,state).is_empty()
+}
+
+priv fn sample_lesson(id: str, needs: Vec<str>, teaches: Vec<str>, expands: Vec<str>, utilizes: Vec<str>) -> Lesson {
+    let knowledge = Knowledge { r#requires: needs.clone(), teaches: teaches.clone(), expands: expands.clone(), utilizes: utilizes.clone() }
+    let kind = if knowledge.teaches.is_empty() { "practice" } else { "exercise" }
+    Lesson { relative: id.clone(), path: "", group: "", description: "", spec: Spec { title: id.clone(), difficulty: "beginner", estimated_minutes: 1, r#type: move kind, knowledge: move knowledge,
+        content: Content { lesson: "", hint: "", solution: "", practice: "" }, exercise: Exercise { source: "", tests: "", inputs: [] } } }
+}
+
+test "audit accepts inherited requirements and reports broken links" {
+    let items: Vec<Lesson> = [
+        sample_lesson("a",[],["#a"],[],[]),
+        sample_lesson("b",["#a"],["#b"],["#a"],["#a"]),
+        sample_lesson("c",["#b"],["#c"],["#b"],["#a","#b"]),
+        sample_lesson("other",[],["#other"],[],[]),
+        sample_lesson("d",["#c"],["#d"],[],["#other"]),
+        sample_lesson("e",["#c"],["#e"],["#a"],[]),
+    ]
+    let text = audit_text(audit(items))
+    assert !text.contains("3  undeclared skill")
+    assert text.contains("5  undeclared skill  #other")
+    assert text.contains("5  no concept link  #d")
+    assert text.contains("6  concept not required  #a")
+    assert !text.contains("4  no concept link")
 }

@@ -6,7 +6,7 @@ type = "exercise"
 [knowledge]
 requires = ["#functions", "#signed"]
 teaches = ["#structs"]
-expands = ["#signed"]
+expands = ["#functions"]
 utilizes = ["#signed", "#expressions"]
 assesses = []
 

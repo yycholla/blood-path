@@ -6,7 +6,7 @@ type = "exercise"
 [knowledge]
 requires = ["#interpolation", "#options", "#strings", "#integers", "#structs"]
 teaches = ["#enums", "#pattern-matching"]
-expands = ["#interpolation", "#options"]
+expands = ["#options", "#structs"]
 utilizes = ["#strings", "#interpolation", "#integers"]
 assesses = []
 

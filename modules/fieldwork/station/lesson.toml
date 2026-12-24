@@ -4,10 +4,10 @@ estimated_minutes = 10
 type = "exercise"
 
 [knowledge]
-requires = ["#strings", "#fallbacks", "#propagation"]
+requires = ["#strings", "#fallbacks", "#propagation", "#calls"]
 teaches = ["#services", "#memfs"]
-expands = ["#fallbacks", "#propagation"]
-utilizes = ["#calls", "#strings", "#fallbacks", "#bindings"]
+expands = ["#propagation", "#calls"]
+utilizes = ["#calls", "#strings", "#fallbacks", "#bindings", "#propagation"]
 assesses = []
 
 [content]

@@ -4,7 +4,7 @@ estimated_minutes = 10
 type = "exercise"
 
 [knowledge]
-requires = ["#strings", "#integers"]
+requires = ["#strings", "#integers", "#calls"]
 teaches = ["#parsing", "#fallbacks"]
 expands = ["#strings"]
 utilizes = ["#integers", "#strings", "#calls"]

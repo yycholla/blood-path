@@ -6,7 +6,7 @@ type = "exercise"
 [knowledge]
 requires = ["#vectors", "#borrowing", "#cloning", "#conditions", "#signed", "#comparisons"]
 teaches = ["#mutable-borrows"]
-expands = ["#vectors", "#borrowing"]
+expands = ["#borrowing"]
 utilizes = ["#conditions", "#signed", "#comparisons", "#vectors"]
 assesses = []
 

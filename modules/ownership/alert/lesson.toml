@@ -6,7 +6,7 @@ type = "exercise"
 [knowledge]
 requires = ["#strings", "#bindings", "#interpolation", "#functions"]
 teaches = ["#borrowing", "#cloning"]
-expands = ["#strings"]
+expands = ["#functions", "#bindings"]
 utilizes = ["#strings"]
 assesses = []
 
