@@ -1,9 +1,0 @@
-namespace lab
-
-// Read one unsigned value per line. Ignore blank,
-// invalid and zero readings. Return the count and sum
-// as 2 samples / 15 total. Assume the sum fits u64.
-pub fn report(text: str) -> str {
-    // Your code here
-    ""
-}

@@ -1,6 +1,0 @@
-namespace lab
-
-pub fn cold(values: [i64]) -> Vec<i64> {
-    // Your code here
-    []
-}

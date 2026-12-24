@@ -1,3 +1,5 @@
 .blood/
 .progress/
 /learn
+# Each learner's own work. The app copies it from starter.txt.
+/modules/**/exercise.blood

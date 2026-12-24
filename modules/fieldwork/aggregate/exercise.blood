@@ -1,8 +1,0 @@
-namespace lab
-
-pub struct Stats { pub count: u64, pub total: i64 }
-
-pub fn summarize(values: [i64]) -> Stats {
-    // Your code here
-    Stats { count: 0, total: 0 }
-}

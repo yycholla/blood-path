@@ -1,9 +1,0 @@
-namespace lab
-
-pub struct Legacy { pub km: i64 }
-pub struct Reading { pub metres: i64 }
-
-pub fn adapt(old: Legacy) -> Reading {
-    // Your code here
-    Reading { metres: 0 }
-}

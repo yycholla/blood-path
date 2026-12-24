@@ -48,7 +48,7 @@ Run `./learn advent` for a winter edition of the workspace, or `./learn advent 7
 
 ## Terminal and Neovim
 
-From ~/Learning/blood run this in a wide terminal.
+From ~/Learning/blood run this in a wide terminal. In a fresh clone, run ./learn once first so it can create the exercise files.
 
     nvim modules/start/value/exercise.blood -c 'botright 65vsplit | terminal ./learn' -c 'startinsert'
 
@@ -127,7 +127,7 @@ Use [the example manifest](template/example/lesson.toml) as the schema. Each les
 - Under [knowledge], include all five arrays. Use exact, lowercase #tags with quotes. An exercise needs at least one teaching tag. A practice lesson must use teaches = [] and expand at least one tag already listed in requires. Keep every reviewed skill in requires. See [Supply check](modules/start/packs/lesson.toml).
 - Under [content], point lesson, hint, practice and solution at Markdown files. Explain one idea, give a small example, and ask the learner to predict a result. Keep lines near 50 columns for a narrow terminal.
 - Under [exercise], source identifies the file to edit and tests identifies the file shown by t. Inputs lists fixtures shown by i. Use relative paths inside the lesson directory. Tests read their own inputs, as in [Field report](modules/fieldwork/report/lesson.toml).
-- starter names a copy of the untouched exercise, normally starter.txt. The .txt ending keeps Blood from compiling it. Mark the place to edit with one `// Your code here` line, and keep source and starter identical when you publish the lesson. Without starter, the lesson has no Reset.
+- starter names a copy of the untouched exercise, normally starter.txt. The .txt ending keeps Blood from compiling it. Mark the place to edit with one `// Your code here` line above the code the learner replaces. The tutor creates a missing exercise from this file, so commit the starter. Git ignores exercise.blood under modules. Without starter, the lesson has no Reset and a fresh clone cannot open the course.
 - Each lesson is an independent Blood package with package.blood. Enter runs blood test on the whole package. Keep the starter compilable with at least one failing assertion. Test the solution in a separate copy. Keep reference code in Markdown so the compiler skips it.
 
 Startup checks the manifests, duplicate directory entries, required files and prerequisite reachability. A tag may have multiple teachers. At least one path must lead to each prerequisite starting from lessons without requirements. A learner may still jump ahead to any lesson in a valid course.
@@ -175,7 +175,7 @@ assesses = []
 
 Requires describes assumed knowledge. Missing tags show a warning and a lesson that covers them. Teaches lists skills credited on a successful tutor check. Expands identifies concepts reinforced in a new context. In an exercise it names the concepts the new skill grows from, and the skill map draws a link for each one. List a skill the example merely happens to use, such as a number type, under utilizes instead. Utilizes records a skill used in the work. Assesses identifies a skill targeted by a later check. Only requires affects readiness. The JSON tree includes utilizes and assesses edges and a demonstrated array derived from the latest passing assessments.
 
-Each folder holds one learner's exercises and progress. Start with a clean course copy for another learner. Practice counts toward completion and records no new tags. The first tutor check creates .progress/progress.json. Each result stores the relative lesson path, latest pass status, and teaching tags from the last successful check. Failed retries preserve earned knowledge. Only lessons currently in the catalog count toward skills. Reading a solution or running blood test outside the tutor does not change progress.
+Each folder holds one learner's exercises and progress. Your work stays in each lesson's exercise.blood and in .progress, and Git ignores both, so pulling and committing never touch your answers. They have no backup in the repository. A fresh clone starts every exercise from its starter. Practice counts toward completion and records no new tags. The first tutor check creates .progress/progress.json. Each result stores the relative lesson path, latest pass status, and teaching tags from the last successful check. Failed retries preserve earned knowledge. Only lessons currently in the catalog count toward skills. Reading a solution or running blood test outside the tutor does not change progress.
 
 Keep a backup of .progress with your exercises. The tutor refuses to overwrite unreadable progress or an unsupported format version. Restore a backup or move the damaged file aside to start fresh.
 

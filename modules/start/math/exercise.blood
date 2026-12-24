@@ -1,6 +1,0 @@
-namespace lab
-
-pub fn total() -> u64 {
-    // Your code here
-    4
-}

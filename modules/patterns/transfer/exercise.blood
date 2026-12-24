@@ -1,9 +1,0 @@
-namespace lab
-
-@derive(Eq)
-pub enum Alarm { Quiet, Ringing }
-
-pub fn next_alarm(state: Alarm, danger: bool) -> Alarm {
-    // Your code here
-    .Quiet
-}

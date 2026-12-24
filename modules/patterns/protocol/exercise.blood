@@ -1,8 +1,0 @@
-namespace lab
-
-pub enum Signal { Lost, Live(u64) }
-
-pub fn decode(text: str) -> str {
-    // Your code here
-    "offline"
-}

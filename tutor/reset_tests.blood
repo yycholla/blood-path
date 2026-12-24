@@ -90,3 +90,18 @@ test "every lesson has a marked starter that differs from its solution" {
         }
     }
 }
+
+test "a missing exercise starts as its starter and existing work stays" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer tmp.close_quiet()
+        let path = tmp.path().clone()
+        let exercise = Exercise { source: "exercise.blood", tests: "exercise_tests.blood", inputs: [], starter: "starter.txt" }
+        std.sys.write_text("$path/starter.txt",STARTER)?
+        first_copy(path,exercise)?
+        assert read("$path/exercise.blood") == STARTER
+        std.sys.write_text("$path/exercise.blood","mine")?
+        first_copy(path,exercise)?
+        assert read("$path/exercise.blood") == "mine"
+    }
+}

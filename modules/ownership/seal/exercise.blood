@@ -1,9 +1,0 @@
-namespace lab
-
-// Append a period to the owned message and return it.
-// Try reading the moved variable in the test to see
-// the ownership diagnostic, then undo that edit.
-pub fn seal(move message: str) -> str {
-    // Your code here
-    message
-}

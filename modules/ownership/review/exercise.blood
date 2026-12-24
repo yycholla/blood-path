@@ -1,6 +1,0 @@
-namespace lab
-
-pub fn note(site: str, move text: str) -> str {
-    // Your code here
-    text
-}

@@ -24,7 +24,7 @@ Use modules/basics/seconds/lesson.md as a worked example. For a lesson with teac
 
 ## Give every lesson a starting point
 
-Write starter.txt beside exercise.blood and name it with `starter` under `[exercise]` in lesson.toml. Reset restores this file. Put one `    // Your code here` line directly above the code the learner replaces. In a repair lesson, put it at the top of the function so it doesn't point at the bug. A new lesson's exercise.blood starts as an exact copy. Check that the starter compiles and fails at least one test. In an existing course exercise.blood may hold the learner's work, so change only starter.txt.
+Write starter.txt beside exercise.blood and name it with `starter` under `[exercise]` in lesson.toml. Reset restores this file. Put one `    // Your code here` line directly above the code the learner replaces. In a repair lesson, put it at the top of the function so it doesn't point at the bug. Don't write or commit exercise.blood. The tutor copies it from the starter, and Git ignores it under modules. Check that the starter compiles and fails at least one test. In an existing course exercise.blood may hold the learner's work, so change only starter.txt.
 
 ## Check the technique the lesson teaches
 

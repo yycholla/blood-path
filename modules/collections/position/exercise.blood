@@ -1,6 +1,0 @@
-namespace lab
-
-pub fn alarm(values: [i64]) -> Option<u64> {
-    // Your code here
-    .None
-}

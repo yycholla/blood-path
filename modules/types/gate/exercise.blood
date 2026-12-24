@@ -1,6 +1,0 @@
-namespace lab
-
-pub fn clearance(temp: i64, ready: bool) -> str {
-    // Your code here
-    "hold"
-}

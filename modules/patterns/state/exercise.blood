@@ -1,9 +1,0 @@
-namespace lab
-
-@derive(Eq)
-pub enum Beacon { Off, On }
-
-pub fn step(state: Beacon, pressed: bool) -> Beacon {
-    // Your code here
-    .Off
-}
