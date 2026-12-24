@@ -32,15 +32,24 @@ priv fn token_color(kind: u8) -> ui.Color {
 
 // Keep a single editable field underneath. Each run uses the same face and
 // advance as the field so the field still owns selection and hit testing.
-priv fn paint_tokens(mut v: ui.View<Action>, line: str, syntax: Syntax, offset: u64, key: str, picked: Picked) {
+priv fn paint_tokens(mut v: ui.View<Action>, line: str, syntax: Syntax, offset: u64, key: str, picked: Picked, types: [complete.Hint]) {
     let id = v.scope_id().child(key)
     v.row(key,ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(8.0,4.0), align: .Center, style: v.style(ui.Style { blocks_input: false }) }) { mut v =>
         shade(mut v,picked,id,line,ui.Font.sized(15.0,ui.FACE_USER),8.0,26.0,held_color())
         let start: u64 = 0
-        while start < line.len() {
+        let next: u64 = 0
+        loop {
+            if next < types.len && types[next].column == start {
+                let font = ui.Font.sized(15.0,ui.FACE_USER)
+                let note = soft_type(types[next])
+                v.text_box("type$start",note,.Fixed(v.measure_text(note,font)),.Fill,v.style(ui.Style { font, color: .Some(grey(112)), blocks_input: false }))
+                next += 1
+            }
+            if start >= line.len() { break }
+            let stop = if next < types.len { types[next].column } else { line.len() }
             let kind = syntax.colors[offset+start]
             let end = start+1
-            while end < line.len() && syntax.colors[offset+end] == kind { end += 1 }
+            while end < stop && syntax.colors[offset+end] == kind { end += 1 }
             let font = ui.Font.sized(15.0, ui.FACE_USER)
             let style = v.style(ui.Style { font, color: .Some(token_color(kind)), blocks_input: false })
             let part = line[start..end]

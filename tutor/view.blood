@@ -281,6 +281,7 @@ priv fn editor(s: Desk, pane: f32, mut v: ui.View<Action>) {
                     let line = s.lines[i].value
                     // Wide fields scroll internally. Let the native renderer follow the caret.
                     let colored = !line.is_empty() && offset+line.len() <= s.syntax.colors.len() && v.measure_text(line,base.font) < available
+                    let types = if colored { soft_types(mut v,s,i,base.font,available) } else { [] }
                     v.row("row$i",ui.Box { gap: 9.0, align: .Center }) { mut v =>
                         let marked = for problem in s.client.problems { if problem.range.start.line == i { break true } } else { false }
                         let label = if pair.changed { "−${i+1}" } else { "${i+1}" }
@@ -308,8 +309,13 @@ priv fn editor(s: Desk, pane: f32, mut v: ui.View<Action>) {
                             v.on_key(.Enter,ui.Mods {},.Split(i))
                             v.on_key(.Tab,ui.Mods {},.Indent(i))
                             v.on_key(.Backspace,ui.Mods {},.Rub(i))
-                            shade_code(mut v,s,i,base.font)
-                            if colored { paint_tokens(mut v,line,s.syntax,offset,"ink",Picked {}) }
+                            if !types.is_empty() {
+                                walk_keys(mut v,i)
+                                cover(mut v,s,i,types,base.font)
+                            }
+                            shade_code(mut v,s,i,types,base.font)
+                            if colored { paint_tokens(mut v,line,s.syntax,offset,"ink",Picked {},types) }
+                            if !types.is_empty() { soft_caret(mut v,s,i,types,base.font) }
                         }
                         if s.compare {
                             v.rect("divider",ui.Box { w: .Fixed(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(grey(45)) }) })

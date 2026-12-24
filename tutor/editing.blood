@@ -47,6 +47,7 @@ priv fn put_caret(mut f: ui.TextField, anchor: u64, caret: u64) {
 priv fn go_to(mut s: Desk, row: u64, mut cmds: ui.Cmds<Action>) {
     s.caret_row = row
     s.follow = .Some(row)
+    s.called = true
     cmds.focus(line_id(row))
 }
 
@@ -187,6 +188,34 @@ priv fn move_caret(mut s: Desk, i: u64, step: Step, mut cmds: ui.Cmds<Action>) {
     select_code(mut s,to,to,mut cmds)
 }
 
+// What Left, Right, Home and End do in a field, for lines that draw their own
+// caret.
+priv fn walk_caret(mut s: Desk, i: u64, unit: ui.CaretUnit, right: bool, extend: bool, mut cmds: ui.Cmds<Action>) {
+    let at = s.lines[i].selection
+    let line = s.lines[i].value.clone()
+    let to = if !extend && unit is .Grapheme && at.anchor != at.caret {
+        if right { std.num.max(at.anchor,at.caret) } else { std.num.min(at.anchor,at.caret) }
+    } else { ui.edit_step(line,0,line.len(),at.caret,right,unit) }
+    s.aim = .None
+    select_code(mut s,Spot { row: i, at: if extend { at.anchor } else { to } },Spot { row: i, at: to },mut cmds)
+}
+
+priv fn walk_keys(mut v: ui.View<Action>, i: u64) {
+    for shift in [false,true] {
+        for word in [false,true] {
+            let mods = ui.Mods { cmd: word, shift }
+            let unit = if word { ui.CaretUnit.Word } else { ui.CaretUnit.Grapheme }
+            v.on_key(.Left,mods,.Walk(i,unit,false,shift))
+            v.on_key(.Right,mods,.Walk(i,unit,true,shift))
+            v.on_key(.Home,mods,.Walk(i,.Line,false,shift))
+            v.on_key(.End,mods,.Walk(i,.Line,true,shift))
+        }
+        let opt = ui.Mods { opt: true, shift }
+        v.on_key(.Left,opt,.Walk(i,.Word,false,shift))
+        v.on_key(.Right,opt,.Walk(i,.Word,true,shift))
+    }
+}
+
 // Drop a long selection. Left and Up leave the caret at its start.
 priv fn collapse_code(mut s: Desk, step: Step, mut cmds: ui.Cmds<Action>) {
     let .Some(span) = s.span else { return }
@@ -268,17 +297,30 @@ priv fn code_spot(s: Desk, w: ui.Scene<Action>, x: f32, y: f32) -> Option<Spot> 
     if w.slab.v.decl.find(line_id(row)) is .Some(node) {
         for slide in w.slab.shown.field_slides { if slide.node == node { left += slide.dx } }
     }
-    let n = std.num.max(0.0,(x-left)/code_cell(w,row,line)+0.5).to_u64()
+    // Step over the types drawn inside the line.
+    let cell = code_cell(w,row,line)
+    let into = x-left
+    for hint in s.types {
+        if hint.line != row || hint.column > line.len() { continue }
+        let r = w.rect_of(ink_id(row).child("type${hint.column}")) ?? continue
+        into = if x > r.x+r.w { into-r.w } else { std.num.min(into,cell*count_chars(line[0..hint.column]).to_f32()) }
+    }
+    let n = std.num.max(0.0,into/cell+0.5).to_u64()
     .Some(Spot { row, at: char_at(line,n) })
+}
+
+priv fn ink_id(row: u64) -> ui.Id {
+    ui.key("desk").child("body").child("work").child("right").child("editor").child("row$row").child("code").child("ink")
 }
 
 // The colored copy of a line gives the width of a character.
 priv fn code_cell(w: ui.Scene<Action>, row: u64, line: str) -> f32 {
     let tree = w.slab.v.decl
-    let ink = ui.key("desk").child("body").child("work").child("right").child("editor").child("row$row").child("code").child("ink")
+    let ink = ink_id(row)
     let .Some(node) = tree.find(ink) else { return 9.0 }
     let width: f32 = 0.0
     for k in node.to_u64()+1..tree.end[node.to_u64()].to_u64() { if w.rect_of(tree.id[k]) is .Some(r) { width += r.w } }
+    for at in 0..=line.len() { if tree.find(ink.child("type$at")) is .Some(_) && w.rect_of(ink.child("type$at")) is .Some(r) { width -= r.w } }
     let n = count_chars(line)
     if n == 0 || width <= 0.0 { 9.0 } else { width/n.to_f32() }
 }
@@ -305,7 +347,7 @@ priv fn press_code(mut s: Desk, w: ui.Scene<Action>, p: Press) {
 }
 
 // Shade one line's part of a long selection.
-priv fn shade_code(mut v: ui.View<Action>, s: Desk, i: u64, font: ui.Font) {
+priv fn shade_code(mut v: ui.View<Action>, s: Desk, i: u64, types: [complete.Hint], font: ui.Font) {
     let .Some(span) = s.span else { return }
     let (a,b) = ordered(span.from,span.to)
     if i < a.row || i > b.row { return }
@@ -314,8 +356,8 @@ priv fn shade_code(mut v: ui.View<Action>, s: Desk, i: u64, font: ui.Font) {
     let to = line.floor_char_boundary(if i == b.row { std.num.min(b.at,line.len()) } else { line.len() })
     // Show the line break as a sliver.
     let rest: f32 = if i < b.row { 5.0 } else { 0.0 }
-    let x = if from == 0 { 0.0 } else { v.measure_text(line[0..from],font) }
-    let w = (if to > from { v.measure_text(line[from..to],font) } else { 0.0 })+rest
+    let x = code_x(mut v,line,from,types,font)
+    let w = code_x(mut v,line,to,types,font)-x+rest
     let base = held_color()
     v.row("held",ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { blocks_input: false }) }) { mut v =>
         let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(8.0+x,0.0,w,26.0), fill: ui.Color { a: 0.75, ..base } })

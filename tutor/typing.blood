@@ -33,7 +33,7 @@ priv fn resolve(mut s: Desk, w: ui.Scene<Action>, msg: Action) {
             return
         }
         .Split(i) | .Indent(i) | .Rub(i) | .Suggest(i) | .CopyCode(i) | .CutCode(i) | .PasteCode(i) => i
-        .Inspect(i,_) | .Extend(i,_) | .Move(i,_) => i
+        .Inspect(i,_) | .Extend(i,_) | .Move(i,_) | .Walk(i,_,_,_) => i
         _ => { return }
     }
     if i < s.lines.len() { follow_caret(mut s,w,i) }
@@ -61,6 +61,7 @@ priv fn run_desk(mut window: ui.Window, mut w: ui.Scene<Action>, mut s: Desk) ne
         match move pump {
             .Done => break
             .Draw => {
+                note_focus(mut s,w)
                 draw(s,mut w.draft)
                 let (next,step) = ui.engine.RunDriver.after_draw(move drv,mut window,mut w,16)
                 drv = move next

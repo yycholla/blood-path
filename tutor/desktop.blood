@@ -3,7 +3,7 @@ namespace tutor
 priv enum Action {
     LessonTick(u64), Reading(bool),
     Source(bool), ToggleOutput, BeginResize(f32), ResizePanel(bool,f32,Pull), PreviewRun(u64,bool), ResizeGuide(f32,Pull), Touch(Bar,Grip), LetGo, SplashTick, Modules, Demo(Control), Timeline, Skill(str), Filter(u64), Save, Topic(str), Open(u64), Tab(u64), Edit(u64, ui.FieldChange), Split(u64), Rub(u64),
-    Press(Press), Pull(f32,f32), Release, Copy, PickAll, SelectAll, CopyCode(u64), CutCode(u64), PasteCode(u64), Undo(bool), Extend(u64,Step), Collapse(Step), Move(u64,Step),
+    Press(Press), Pull(f32,f32), Release, Copy, PickAll, SelectAll, CopyCode(u64), CutCode(u64), PasteCode(u64), Undo(bool), Extend(u64,Step), Collapse(Step), Move(u64,Step), Walk(u64,ui.CaretUnit,bool,bool),
     Tests(bool), Answer, Inspect(u64,bool), Poll(u64), Jump(u64,u64), Dismiss, Indent(u64), Run(bool), Execute(bool), Reload, Discard, Cancel,
     Suggest(u64), Accept(u64), Hint(bool), CloseHints, Sync, SyncRun, Home, Advent(u64), Reset(bool), SpillTick(u64), Launch, Follow(u64), Halt
 }
@@ -88,6 +88,10 @@ priv struct Desk {
     priv client: Client = Client {}
     priv tick: u64 = 0
     priv syntax: Syntax = Syntax {}
+    // The types the editor writes after new names.
+    priv types: Vec<complete.Hint> = []
+    priv focused: bool = false
+    priv called: bool = false
     priv saved: str = ""
     // Empty while the output pane belongs to a run.
     priv output: str = ""
@@ -178,6 +182,7 @@ priv fn load_lesson(mut s: Desk, idx: u64) needs { std.sys.Fs, Grammar } {
     s.saved = original.clone()
     s.lines = fields(original)
     s.syntax = highlight(original)
+    s.types = complete.hints(complete.read(s.syntax.text,""),s.index)
     s.history = History {}
     s.span = .None
     s.picked = Picked {}
@@ -481,6 +486,7 @@ priv fn update(mut s: Desk, move msg: Action, move cmds: ui.Cmds<Action>) -> ui.
         .Undo(back) => step_history(mut s,back,mut cmds)
         .Extend(i,step) => extend_code(mut s,i,step,mut cmds)
         .Move(i,step) => move_caret(mut s,i,step,mut cmds)
+        .Walk(i,unit,right,extend) => walk_caret(mut s,i,unit,right,extend,mut cmds)
         .Collapse(step) => collapse_code(mut s,step,mut cmds)
         .Rub(i) => {
             let at = s.lines[i].selection
@@ -611,6 +617,7 @@ priv fn update(mut s: Desk, move msg: Action, move cmds: ui.Cmds<Action>) -> ui.
             if s.player.visible { queue_preview(mut s,mut cmds,450) }
         }
         s.syntax = highlight(current)
+        s.types = complete.hints(complete.read(s.syntax.text,""),s.index)
         if s.compare { s.pairs = align_changes(current,s.answer.syntax.text) }
     }
     if typing is .Some(i) && !s.tests && !s.compare { s.hints = suggest(s.lines,s.syntax.text,s.index,i,asked) }
@@ -689,6 +696,7 @@ priv fn desktop(mut window: ui.Window, mut size: ui.Size, mut state: Desk, demo:
     let logo = std.sys.Fs.read("${state.root}/assets/blood.rgba") ?? Vec.new<u8>()
     if logo.len() == 120*96*4 { state.print.logo = window.upload_image(logo,120,96) }
     state.index = complete.library(read("${state.root}/assets/std-index.tsv"))
+    state.types = complete.hints(complete.read(state.syntax.text,""),state.index)
     state.host = window.host_handle()
     if actor(state.player) is .Some(pose) { state.suit = window.upload_image(suit_pixels(state.player,pose),80,80) }
     state.casing = window.upload_image(casing_pixels(),190,102)

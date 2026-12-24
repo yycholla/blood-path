@@ -1,7 +1,7 @@
 namespace tutor
 
-// The list of suggestions. The complete package next door works out what it
-// offers.
+// The list of suggestions and the soft types. The complete package next
+// door works out what they say.
 
 priv struct Completion {
     priv row: u64 = 0
@@ -24,6 +24,62 @@ priv fn suggest(lines: [ui.TextField], text: str, index: [complete.Entry], row: 
     let list = complete.suggest(complete.read(text,""),index,offset+at.caret,asked)
     if list.entries.is_empty() { return Completion {} }
     Completion { row, start: list.start-offset, items: list.entries.clone() }
+}
+
+// Soft types sit inside a line, after the name they belong to. The field below
+// knows nothing of them, so on such a line this file's callers draw the caret
+// and the selection, and take the keys that move the caret.
+priv fn soft_type(hint: complete.Hint) -> str { ": ${hint.kind}" }
+
+// The types to show on a line, or none when they would not fit beside its code.
+priv fn soft_types(mut v: ui.View<Action>, s: Desk, row: u64, font: ui.Font, available: f32) -> Vec<complete.Hint> {
+    let out: Vec<complete.Hint> = []
+    if s.compare || row >= s.lines.len() { return out }
+    let line = s.lines[row].value
+    let width = if line.is_empty() { 0.0 } else { v.measure_text(line,font) }
+    for hint in s.types {
+        if hint.line != row || hint.column > line.len() { continue }
+        width += v.measure_text(soft_type(hint),font)
+        out.push(hint.clone())
+    }
+    if width < available { out } else { [] }
+}
+
+// How far into the line a byte is drawn. A caret after a name stays beside it.
+priv fn code_x(mut v: ui.View<Action>, line: str, at: u64, types: [complete.Hint], font: ui.Font) -> f32 {
+    let to = line.floor_char_boundary(std.num.min(at,line.len()))
+    let x = if to == 0 { 0.0 } else { v.measure_text(line[0..to],font) }
+    for hint in types { if hint.column < to { x += v.measure_text(soft_type(hint),font) } }
+    x
+}
+
+// Hide the field's own text, caret and selection under a fresh copy.
+priv fn cover(mut v: ui.View<Action>, s: Desk, row: u64, types: [complete.Hint], font: ui.Font) {
+    let line = s.lines[row].value
+    let at = s.lines[row].selection
+    let here = s.focused && s.caret_row == row
+    let from = code_x(mut v,line,std.num.min(at.anchor,at.caret),types,font)
+    let to = code_x(mut v,line,std.num.max(at.anchor,at.caret),types,font)
+    let ground = if here { grey(25) } else if v.is_hovered(line_id(row)) { grey(23) } else { paper() }
+    v.row("cover",ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ground), blocks_input: false }) }) { mut v =>
+        if here && s.span is .None && to > from {
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(8.0+from,0.0,to-from,26.0), fill: ui.Color { a: 0.75, ..held_color() } })
+        }
+    }
+}
+
+priv fn soft_caret(mut v: ui.View<Action>, s: Desk, row: u64, types: [complete.Hint], font: ui.Font) {
+    if !s.focused || s.caret_row != row { return }
+    let x = code_x(mut v,s.lines[row].value,s.lines[row].selection.caret,types,font)
+    v.row("caret",ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { blocks_input: false }) }) { mut v =>
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(8.0+x,4.0,1.5,18.0), fill: accent() })
+    }
+}
+
+// Whether a line of code has the keyboard. Focus just asked for arrives late.
+priv fn note_focus(mut s: Desk, w: ui.Scene<Action>) {
+    s.focused = s.called || !w.eph.focus.is_none()
+    if !w.eph.focus.is_none() { s.called = false }
 }
 
 priv fn accept(mut s: Desk, n: u64, mut cmds: ui.Cmds<Action>) {
@@ -55,7 +111,8 @@ priv fn hint_list(s: Desk, pane: f32, edge: f32, below: f32, mut v: ui.View<Acti
     let small = ui.Font.sized(12.0,ui.FACE_USER)
     let width = std.num.min(400.0,pane-26.0)
     // Pane padding, line number, gap and field padding, less the list's own.
-    let x = 44.0+v.measure_text(line[0..std.num.min(c.start,line.len())],font)
+    let types = soft_types(mut v,s,c.row,font,pane-80.0)
+    let x = 44.0+code_x(mut v,line,c.start,types,font)
     let left = std.num.max(13.0,std.num.min(x,pane-width-13.0))
     let top = std.num.min(18.0+26.0*(c.row+1).to_f32(),edge)
     let about = c.items[c.picked].detail.starts_with("pub ")

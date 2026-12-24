@@ -67,6 +67,60 @@ test "completion keys accept, move, dismiss and leave Enter alone" {
     }
 }
 
+test "soft types sit after a name, and carets and clicks pass around them" {
+    provide { std.sys.Host, Grammar, LanguageServer, PreviewHost } {
+        let s = bench("fn go() {\n    let total = 1\n}","Read this.")
+        s.types = complete.hints(complete.read(s.syntax.text,""),s.index)
+        let w = ui.Scene.open<Action>(1024,1360.0,860.0)
+        defer w.close()
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(s,mut sh,ui.OutlineText {},draw)
+        let note = ink_id(1).child("type13")
+        let at = w.rect_of(note) ?? ui.Rect.zero()
+        let field = w.rect_of(line_id(1)) ?? ui.Rect.zero()
+        let cell = code_cell(w,1,s.lines[1].value)
+        assert at.w > 0.0 && std.f32.abs(at.x-field.x-8.0-cell*13.0) < 0.5
+        let rest = w.rect_of(ink_id(1).child("token13")) ?? ui.Rect.zero()
+        assert std.f32.abs(rest.x-at.x-at.w) < 0.5
+        let y = field.y+13.0
+        // Either side of the type and past it. A click on the type goes to the name.
+        for (x,want) in [(at.x-cell*2.0,11u64),(at.x+at.w*0.8,13),(at.x+at.w+cell*3.0,16),(at.x+at.w+cell*40.0,17)] {
+            drag(mut s,mut w,mut sh,(x,y),(x,y))
+            assert s.lines[1].selection.caret == want && s.lines[1].selection.anchor == want
+        }
+        // Keys act on the code as if the type were not there.
+        press(mut s,mut w,mut sh,.Left)
+        press(mut s,mut w,mut sh,.Backspace)
+        assert s.lines[1].value == "    let total =1"
+        for _ in 0..3 { press(mut s,mut w,mut sh,.Left) }
+        assert s.lines[1].selection.caret == 12
+        send(mut s,mut w,mut sh,.Commit { text: "x" })
+        assert s.lines[1].value == "    let totaxl =1"
+        send(mut s,mut w,mut sh,.Key { key: .Left, mods: CTRL })
+        assert s.lines[1].selection.caret == 8
+        send(mut s,mut w,mut sh,.Key { key: .Right, mods: ui.Mods { cmd: true, shift: true } })
+        letter(mut s,mut w,mut sh,'c')
+        assert (s.clip ?? "") == "totaxl"
+        send(mut s,mut w,mut sh,.Commit { text: "n" })
+        // Types are never part of the code.
+        assert source(s) == "fn go() {\n    let n =1\n}"
+        press(mut s,mut w,mut sh,.Home)
+        assert s.lines[1].selection.caret == 0
+        press(mut s,mut w,mut sh,.End)
+        assert caret_spot(s,w) == Spot { row: 1, at: 12 }
+        assert w.rect_of(ink_id(1).child("type9")) is .Some(_)
+        for _ in 0..3 { send(mut s,mut w,mut sh,.Key { key: .Left, mods: SHIFT }) }
+        assert s.lines[1].selection.anchor == 12 && s.lines[1].selection.caret == 9
+        press(mut s,mut w,mut sh,.End)
+        assert s.lines[1].selection.anchor == 12 && s.lines[1].selection.caret == 12
+        // A line that fills the pane has no room for one.
+        let zeros = ""
+        for _ in 0..90 { zeros.push("0") }
+        send(mut s,mut w,mut sh,.Commit { text: zeros })
+        assert w.rect_of(ink_id(1).child("type9")) is .None
+    }
+}
+
 test "suggestions cover every lesson solution and survive half-typed code" {
     provide { std.sys.Host, Grammar } {
         let root = std.sys.Env.var("BLOODPATH_COURSE") ?? ""

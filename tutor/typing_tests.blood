@@ -43,7 +43,7 @@ priv fn send(mut s: Desk, mut w: ui.Scene<Action>, mut sh: ui.FakeShell, ev: ui.
     loop {
         match move pump {
             .Done => break
-            .Draw => { draw(s,mut w.draft); pump = drv.after_draw(mut w) }
+            .Draw => { note_focus(mut s,w); draw(s,mut w.draft); pump = drv.after_draw(mut w) }
             .On { msg } => {
                 resolve(mut s,w,msg)
                 let cmds = ui.dispatch_prepare(mut w)

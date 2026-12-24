@@ -197,7 +197,7 @@ priv fn article_code(mut v: ui.View<Action>, picked: Picked, key: str, doc: Refe
             let line = doc.lines[i]
             if v.measure_text(line,ui.Font.sized(15.0,ui.FACE_USER)) <= width {
                 v.stack("snippet$i",ui.Box { h: .Fixed(26.0) }) { mut v =>
-                    paint_tokens(mut v,line,doc.syntax,doc.offsets[i],"tokens",picked)
+                    paint_tokens(mut v,line,doc.syntax,doc.offsets[i],"tokens",picked,[])
                 }
             } else { passage(mut v,picked,"long$i",line,width,ui.Font.sized(14.0,ui.FACE_USER),grey(230)) }
         }
