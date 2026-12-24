@@ -1,0 +1,116 @@
+namespace tutor
+
+// Type each character at the caret, as the scene reports it.
+priv fn typed(line: str, at: u64, text: str) -> str {
+    let f = ui.TextField {}
+    f.set(line)
+    f.select(at,at)
+    for c in text.chars() { type_into(mut f,ui.FieldChange { operation: .Type, selection: f.selection, text: std.text.from_scalar(c) },false) }
+    let caret = f.selection.caret
+    "${f.value[0..caret]}|${f.value[caret..f.value.len()]}"
+}
+
+test "brackets and quotes arrive in pairs and closing ones are stepped over" {
+    assert typed("",0,"(") == "(|)"
+    assert typed("",0,"f(x)") == "f(x)|"
+    assert typed("",0,"[1]{") == "[1]{|}"
+    assert typed("let x = ",8,"\"hi\"") == "let x = \"hi\"|"
+    assert typed("",0,"'a'") == "'a'|"
+    assert typed("",0,"\"$${x}\"") == "\"$${x}\"|"
+    assert typed("",0,"\"\"\"") == "\"\"\"|"
+    assert typed("",0,"f(\"a\")") == "f(\"a\")|"
+}
+
+test "pairs stay out of words, comments, strings and escapes" {
+    assert typed("name",0,"(") == "(|name"
+    assert typed("// it",5,"'(") == "// it'(|"
+    assert typed("don",3,"'") == "don'|"
+    assert typed("\"a\"",2,"(") == "\"a(|\""
+    assert typed("\"a\\\"",3,"\"") == "\"a\\\"|\""
+    let f = ui.TextField {}
+    f.set("a + b")
+    type_into(mut f,ui.FieldChange { operation: .Type, selection: ui.FieldSelection { anchor: 0, caret: 5 }, text: "(" },false)
+    assert f.value == "(a + b)" && f.selection.anchor == 1 && f.selection.caret == 6
+}
+
+priv fn press(mut s: Desk, mut w: ui.Scene<Action>, mut sh: ui.FakeShell, key: ui.KeyIn) needs { std.sys.Host, Grammar, LanguageServer, PreviewHost } {
+    send(mut s,mut w,mut sh,.Key { key })
+}
+
+// One input through the window's own message path, then a frame.
+priv fn send(mut s: Desk, mut w: ui.Scene<Action>, mut sh: ui.FakeShell, ev: ui.Input) needs { std.sys.Host, Grammar, LanguageServer, PreviewHost } {
+    let (drv,pump) = ui.engine.InputDriver.begin_input(mut w,ev,0)
+    loop {
+        match move pump {
+            .Done => break
+            .Draw => { draw(s,mut w.draft); pump = drv.after_draw(mut w) }
+            .On { msg } => {
+                follow_caret(mut s,w,msg)
+                let cmds = ui.dispatch_prepare(mut w)
+                let after = update(mut s,move msg,move cmds)
+                ui.dispatch_commit(mut w,move after)
+                pump = .Draw
+            }
+        }
+    }
+    let _ = w.step_with(s,mut sh,ui.OutlineText {},draw)
+}
+
+test "keys act where the arrows left the caret" {
+    provide { std.sys.Host, Grammar, LanguageServer, PreviewHost } {
+        let spec = Spec { title: "First", difficulty: "beginner", estimated_minutes: 7, r#type: "exercise",
+            knowledge: Knowledge { r#requires: [], teaches: ["#values"], expands: [] },
+            content: Content { lesson: "", hint: "", solution: "", practice: "" },
+            exercise: Exercise { source: "exercise.blood", tests: "exercise_tests.blood", inputs: [] } }
+        let item = Lesson { relative: "modules/none/none", group: "", description: "", path: "/nonexistent", spec: move spec }
+        let text = "namespace lab\n    alpha beta"
+        let s = Desk { root: "", items: [move item], progress: Progress { version: 1, results: [] }, idx: 0,
+            lines: fields(text), syntax: highlight(text), saved: text.clone(), pages: ["","","",""] }
+        let w = ui.Scene.open<Action>(1024,1360.0,860.0)
+        defer w.close()
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(s,mut sh,ui.OutlineText {},draw)
+        send(mut s,mut w,mut sh,.Focus { id: line_id(1) })
+        for _ in 0..4 { press(mut s,mut w,mut sh,.Left) }
+        press(mut s,mut w,mut sh,.Enter)
+        assert source(s) == "namespace lab\n    alpha \n    beta"
+        // The caret follows the text, so Backspace and typing continue there.
+        send(mut s,mut w,mut sh,.Commit { text: "x" })
+        assert s.lines[2].value == "    xbeta"
+        press(mut s,mut w,mut sh,.Backspace)
+        press(mut s,mut w,mut sh,.Right)
+        press(mut s,mut w,mut sh,.Backspace)
+        assert s.lines[2].value == "    eta"
+        press(mut s,mut w,mut sh,.Home)
+        press(mut s,mut w,mut sh,.Tab)
+        assert s.lines[2].value == "        eta" && s.lines[2].selection.caret == 4
+        press(mut s,mut w,mut sh,.Home)
+        press(mut s,mut w,mut sh,.Backspace)
+        assert source(s) == "namespace lab\n    alpha         eta"
+        press(mut s,mut w,mut sh,.End)
+        send(mut s,mut w,mut sh,.Commit { text: " " })
+        send(mut s,mut w,mut sh,.Commit { text: "{" })
+        assert s.lines[1].value.ends_with("eta {}")
+        press(mut s,mut w,mut sh,.Enter)
+        assert s.lines.len() == 4 && s.lines[1].value.ends_with("eta {")
+        assert s.lines[2].value == "        " && s.lines[3].value == "    }"
+        // Backspace removes an empty pair, and a stepped-over bracket moves the caret.
+        send(mut s,mut w,mut sh,.Commit { text: "(" })
+        press(mut s,mut w,mut sh,.Backspace)
+        assert s.lines[2].value == "        "
+        send(mut s,mut w,mut sh,.Commit { text: "(" })
+        press(mut s,mut w,mut sh,.Right)
+        press(mut s,mut w,mut sh,.Left)
+        send(mut s,mut w,mut sh,.Commit { text: ")" })
+        send(mut s,mut w,mut sh,.Commit { text: "z" })
+        assert s.lines[2].value == "        ()z"
+        // Enter at the margin keeps the indentation it already has.
+        press(mut s,mut w,mut sh,.Home)
+        press(mut s,mut w,mut sh,.Enter)
+        assert s.lines[2].value.is_empty() && s.lines[3].value == "        ()z"
+        // Prose in a block string gets no pairs.
+        s.lines = fields("let x = \"\"\"\nit is\n\"\"\"")
+        s.syntax = highlight(source(s))
+        assert in_prose(s,1,3) && !in_prose(s,0,8)
+    }
+}

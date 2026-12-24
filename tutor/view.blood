@@ -305,10 +305,8 @@ priv fn editor(s: Desk, pane: f32, mut v: ui.View<Action>) {
                             v.on_key(.Escape,ui.Mods {},.Dismiss)
                             v.on_key(.Enter,ui.Mods {},.Split(i))
                             v.on_key(.Tab,ui.Mods {},.Indent(i))
-                            if i > 0 {
-                                v.on_key(.Up,ui.Mods {},.Focus(i-1))
-                                if s.lines[i].selection.anchor == 0 && s.lines[i].selection.caret == 0 { v.on_key(.Backspace,ui.Mods {},.Join(i)) }
-                            }
+                            v.on_key(.Backspace,ui.Mods {},.Rub(i))
+                            if i > 0 { v.on_key(.Up,ui.Mods {},.Focus(i-1)) }
                             if i+1 < s.lines.len() { v.on_key(.Down,ui.Mods {},.Focus(i+1)) }
                             if colored { paint_tokens(mut v,line,s.syntax,offset) }
                         }

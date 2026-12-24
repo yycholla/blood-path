@@ -2,7 +2,7 @@ namespace tutor
 
 priv enum Action {
     LessonTick(u64), Reading(bool),
-    Source(bool), ToggleOutput, BeginResize(f32), ResizePanel(bool,f32,Pull), PreviewRun(u64,bool), ResizeGuide(f32,Pull), Touch(Bar,Grip), LetGo, SplashTick, Modules, Demo(Control), Timeline, Skill(str), Filter(u64), Save, Topic(str), Open(u64), Tab(u64), Edit(u64, ui.FieldChange), Split(u64), Join(u64),
+    Source(bool), ToggleOutput, BeginResize(f32), ResizePanel(bool,f32,Pull), PreviewRun(u64,bool), ResizeGuide(f32,Pull), Touch(Bar,Grip), LetGo, SplashTick, Modules, Demo(Control), Timeline, Skill(str), Filter(u64), Save, Topic(str), Open(u64), Tab(u64), Edit(u64, ui.FieldChange), Split(u64), Rub(u64),
     Tests(bool), Answer, Inspect(u64,bool), Poll(u64), Jump(u64,u64), Dismiss, Focus(u64), Indent(u64), Run(bool), Execute(bool), Reload, Discard, Cancel,
     Suggest(u64), Accept(u64), Hint(bool), CloseHints, Sync, SyncRun, Home, Advent(u64), Reset(bool), SpillTick(u64)
 }
@@ -58,6 +58,8 @@ priv struct Desk {
     priv article_blocks: u64 = 0
     priv examples: Vec<Reference> = []
     priv lines: Vec<ui.TextField> = []
+    // Scene time of the last editing key, so held Backspace undoes in one step.
+    priv now: u64 = 0
     priv tests: bool = false
     priv compare: bool = false
     priv test_file: Reference = Reference {}
@@ -404,21 +406,24 @@ priv fn update(mut s: Desk, move msg: Action, move cmds: ui.Cmds<Action>) -> ui.
                 split_line(mut s, i, change.text)
                 cmds.focus(line_id(i+s.lines.len()-old))
             } else {
-                let _ = s.lines[i].apply_change(change)
+                let prose = in_prose(s,i,std.num.min(change.selection.anchor,change.selection.caret))
+                type_into(mut s.lines[i],change,prose)
                 if change.operation is .Type | .Commit | .Backspace { typing = .Some(i) }
             }
         }
         .Split(i) => {
-            let value = s.lines[i].value.clone()
-            let pad = ""
-            for c in value.chars() { if c != ' ' { break }; pad.push(" ") }
-            if value.trim().ends_with("{") { pad.push("    ") }
-            split_line(mut s, i, "\n$pad")
+            break_line(mut s,i)
             cmds.focus(line_id(i+1))
         }
-        .Indent(i) => split_line(mut s, i, "    ")
-        .Join(i) => {
-            if i > 0 {
+        .Indent(i) => { let _ = s.lines[i].paste("    ") }
+        .Rub(i) => {
+            let at = s.lines[i].selection
+            if at.anchor != at.caret || at.caret > 0 {
+                let pair = at.anchor == at.caret && inside_pair(s.lines[i].value,at.caret)
+                let selection = if pair { ui.FieldSelection { anchor: at.caret-1, caret: at.caret+1 } } else { at }
+                let _ = s.lines[i].apply_change(ui.FieldChange { operation: .Backspace, selection, time_ns: s.now })
+                typing = .Some(i)
+            } else if i > 0 {
                 let offset = s.lines[i-1].value.len()
                 let line = "${s.lines[i-1].value}${s.lines[i].value}"
                 s.lines[i-1].set(line)
@@ -615,7 +620,7 @@ priv fn desktop(mut window: ui.Window, mut size: ui.Size, mut state: Desk, demo:
     defer PreviewHost.stop()
     scene.later.push(ui.engine.Later<Action> { due_ns: 0, msg: .Poll(0) })
     if demo { scene.later.push(ui.engine.Later<Action> { due_ns: 0, msg: .Source(true) }) }
-    window.run_with(mut scene, mut state, 16, draw, desktop_update)
+    run_desk(mut window,mut scene,mut state)
     size = ui.Size { w: scene.slab.v.width(), h: scene.slab.v.height() }
     if source(state) != state.saved && !save_source(mut state) {
         std.sys.Fs.make_dir_all("${state.root}/.progress")?

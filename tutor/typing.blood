@@ -1,0 +1,152 @@
+namespace tutor
+
+// Arrows and clicks move the caret inside the scene without telling the app.
+// Copy it into the line before handling a key that depends on it.
+priv fn follow_caret(mut s: Desk, w: ui.Scene<Action>, msg: Action) {
+    let i = match msg {
+        .Split(i) | .Indent(i) | .Rub(i) | .Suggest(i) => i
+        .Inspect(i,_) => i
+        _ => { return }
+    }
+    if i >= s.lines.len() { return }
+    s.now = w.now_ns
+    let id = line_id(i)
+    let at = s.lines[i].selection
+    if w.eph.selection is .Some(range) && range.field == id {
+        at = ui.FieldSelection { anchor: range.anchor.to_u64(), caret: range.head.to_u64() }
+    } else if w.eph.caret is .Some(caret) && caret.field == id {
+        at = ui.FieldSelection { anchor: caret.at.to_u64(), caret: caret.at.to_u64() }
+    }
+    if at.anchor != s.lines[i].selection.anchor || at.caret != s.lines[i].selection.caret { s.lines[i].select(at.anchor,at.caret) }
+}
+
+// Window.run_with, plus follow_caret before each message.
+priv fn run_desk(mut window: ui.Window, mut w: ui.Scene<Action>, mut s: Desk) needs { ui.WindowHost, std.sys.Host, Grammar, LanguageServer, PreviewHost } {
+    if !window.is_open() { return }
+    let (drv,pump) = ui.engine.RunDriver.begin(mut window,mut w,16)
+    loop {
+        match move pump {
+            .Done => break
+            .Draw => {
+                draw(s,mut w.draft)
+                let (next,step) = ui.engine.RunDriver.after_draw(move drv,mut window,mut w,16)
+                drv = move next
+                pump = move step
+            }
+            .On { msg } => {
+                follow_caret(mut s,w,msg)
+                let cmds = ui.dispatch_prepare(mut w)
+                let after = desktop_update(mut s,move msg,move cmds)
+                ui.dispatch_commit(mut w,move after)
+                pump = .Draw
+            }
+        }
+    }
+}
+
+// The byte that closes an opening bracket or quote, or 0.
+priv fn pair_end(open: u8) -> u8 {
+    match open {
+        '(' => ')'
+        '[' => ']'
+        '{' => '}'
+        '"' => '"'
+        '\'' => '\''
+        _ => 0
+    }
+}
+
+// An empty pair such as () with the caret between its halves.
+priv fn inside_pair(line: str, at: u64) -> bool {
+    at > 0 && at < line.len() && pair_end(line.byte(at-1)) != 0 && pair_end(line.byte(at-1)) == line.byte(at)
+}
+
+priv fn escaped(line: str, at: u64) -> bool {
+    let start = at
+    while start > 0 && line.byte(start-1) == '\\' { start -= 1 }
+    (at-start)%2 == 1
+}
+
+// Whether to add the closing half of the bracket or quote typed at the caret.
+priv fn pairs_at(line: str, at: u64, open: u8) -> bool {
+    let before: u8 = if at > 0 { line.byte(at-1) } else { ' ' }
+    // A string can still open an interpolation.
+    if !in_code(line,at) { if open != '{' || before != '$' || escaped(line,at-1) { return false } }
+    if (open == '"' || open == '\'') && (before == open || name_byte(before)) { return false }
+    if at == line.len() { return true }
+    match line.byte(at) {
+        ' ' | ')' | ']' | '}' | ',' | ';' => true
+        '"' => !in_code(line,at)
+        _ => false
+    }
+}
+
+// Type into a line. Brackets and quotes arrive in pairs, wrap a selection,
+// and step over a closing half that is already there.
+priv fn type_into(mut f: ui.TextField, change: ui.FieldChange, prose: bool) {
+    let lo = std.num.min(change.selection.anchor,change.selection.caret)
+    let hi = std.num.max(change.selection.anchor,change.selection.caret)
+    let fresh = change.basis is .None || change.basis == .Some(f.rev)
+    if !(change.operation is .Type | .Commit) || change.text.len() != 1 || !fresh || hi > f.value.len() {
+        let _ = f.apply_change(change)
+        return
+    }
+    let key = change.text.byte(0)
+    let close = std.text.from_scalar(pair_end(key).to_u32())
+    if lo < hi && pair_end(key) != 0 {
+        let text = "${change.text}${f.value[lo..hi]}$close"
+        let _ = f.apply_change(ui.FieldChange { operation: .Paste, selection: change.selection, text })
+        f.select(lo+1,hi+1)
+        return
+    }
+    if lo == hi && !prose {
+        // in_code counts a character literal as code, so ' closes there.
+        let code = in_code(f.value,lo)
+        let ends = match key {
+            '"' => !code && !escaped(f.value,lo)
+            '\'' => code && !escaped(f.value,lo)
+            ')' | ']' | '}' => code
+            _ => false
+        }
+        if ends && lo < f.value.len() && f.value.byte(lo) == key {
+            f.select(lo+1,lo+1)
+            // The scene ignores a caret it has already seen at this revision.
+            f.rev += 1
+            return
+        }
+        if pair_end(key) != 0 && pairs_at(f.value,lo,key) {
+            let _ = f.apply_change(ui.FieldChange { operation: .Paste, selection: change.selection, text: "${change.text}$close" })
+            f.select(lo+1,lo+1)
+            return
+        }
+    }
+    let _ = f.apply_change(change)
+}
+
+// Whether the caret is in a comment or block string that began on an earlier line.
+priv fn in_prose(s: Desk, row: u64, at: u64) -> bool {
+    let offset: u64 = 0
+    for i in 0..row { offset += s.lines[i].value.len()+1 }
+    let here = offset+at
+    if here == 0 || here >= s.syntax.colors.len() { return false }
+    let kind = s.syntax.colors[here]
+    kind == s.syntax.colors[here-1] && (kind == 2 || kind == 4) && in_code(s.lines[row].value,at)
+}
+
+// Start a line at the caret. Between brackets, the closing one gets its own line.
+priv fn break_line(mut s: Desk, i: u64) {
+    let f = s.lines[i]
+    let lo = std.num.min(f.selection.anchor,f.selection.caret)
+    let hi = std.num.max(f.selection.anchor,f.selection.caret)
+    let head = f.value[0..lo].clone()
+    let pad = ""
+    for c in head.chars() { if c != ' ' { break }; pad.push(" ") }
+    let last: u8 = if head.trim().is_empty() { 0 } else { head.trim().byte(head.trim().len()-1) }
+    let open = last == '{' || last == '(' || last == '['
+    let split = open && hi < f.value.len() && f.value.byte(hi) == pair_end(last)
+    let inner = if last == '{' || split { "$pad    " } else { pad.clone() }
+    if split {
+        split_line(mut s,i,"\n$inner\n$pad")
+        s.lines[i+1].select(inner.len(),inner.len())
+    } else { split_line(mut s,i,"\n$inner") }
+}
