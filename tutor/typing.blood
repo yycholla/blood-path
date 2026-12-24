@@ -1,14 +1,45 @@
 namespace tutor
 
-// Arrows and clicks move the caret inside the scene without telling the app.
-// Copy it into the line before handling a key that depends on it.
-priv fn follow_caret(mut s: Desk, w: ui.Scene<Action>, msg: Action) {
+// Arrows move the caret inside the scene without telling the app, and only
+// the scene knows what lies under the pointer. Fill both in before update.
+priv fn resolve(mut s: Desk, w: ui.Scene<Action>, msg: Action) {
     let i = match msg {
-        .Split(i) | .Indent(i) | .Rub(i) | .Suggest(i) => i
-        .Inspect(i,_) => i
+        .Press(p) => {
+            let code = p.row is .Some(_) || (!s.tests && !s.compare && !s.reading && panel_at(s,w,p.x,p.y) == ui.key("desk").child("body").child("work").child("right").child("editor"))
+            if p.shift && code && s.caret_row < s.lines.len() { let row = s.caret_row; follow_caret(mut s,w,row) }
+            if code { press_code(mut s,w,p) } else { press_text(mut s,w,p) }
+            return
+        }
+        .Pull(x,y) => {
+            if s.holding is .Text { pull_text(mut s,w,x,y) }
+            else if s.holding is .Code && code_spot(s,w,x,y) is .Some(spot) { s.reach = spot }
+            return
+        }
+        .Release => {
+            // A click on a diagnostic, as opposed to a drag across it.
+            if !(s.holding is .Text) || !s.picked.text.is_empty() { return }
+            let log = ui.key("desk").child("body").child("work").child("right").child("terminal").child("log")
+            if s.picked.root != ui.key("desk").child("body").child("work").child("right").child("terminal") { return }
+            for j in 0..s.client.problems.len()+1 {
+                let id = if j < s.client.problems.len() { log.child("problem$j") } else { log.child("note") }
+                if w.rect_of(id) is .Some(r) && away(w.eph.pointer_y,r.y,r.h) == 0.0 { s.tapped = .Some(j) }
+            }
+            return
+        }
+        .PickAll => { pick_all(mut s,w); return }
+        .Edit(i,change) => {
+            if s.span is .Some(span) && (span.to.row != i || span.to.at != change.selection.caret) { s.span = .None }
+            s.caret_row = i
+            return
+        }
+        .Split(i) | .Indent(i) | .Rub(i) | .Suggest(i) | .CopyCode(i) | .CutCode(i) | .PasteCode(i) => i
+        .Inspect(i,_) | .Extend(i,_) => i
         _ => { return }
     }
-    if i >= s.lines.len() { return }
+    if i < s.lines.len() { follow_caret(mut s,w,i) }
+}
+
+priv fn follow_caret(mut s: Desk, w: ui.Scene<Action>, i: u64) {
     s.now = w.now_ns
     let id = line_id(i)
     let at = s.lines[i].selection
@@ -18,9 +49,11 @@ priv fn follow_caret(mut s: Desk, w: ui.Scene<Action>, msg: Action) {
         at = ui.FieldSelection { anchor: caret.at.to_u64(), caret: caret.at.to_u64() }
     }
     if at.anchor != s.lines[i].selection.anchor || at.caret != s.lines[i].selection.caret { s.lines[i].select(at.anchor,at.caret) }
+    // A caret that has left the head of a long selection has dropped it.
+    if s.span is .Some(span) && (span.to.row != i || span.to.at != at.caret) { s.span = .None }
 }
 
-// Window.run_with, plus follow_caret before each message.
+// Window.run_with, plus resolve before each message.
 priv fn run_desk(mut window: ui.Window, mut w: ui.Scene<Action>, mut s: Desk) needs { ui.WindowHost, std.sys.Host, Grammar, LanguageServer, PreviewHost } {
     if !window.is_open() { return }
     let (drv,pump) = ui.engine.RunDriver.begin(mut window,mut w,16)
@@ -34,7 +67,7 @@ priv fn run_desk(mut window: ui.Window, mut w: ui.Scene<Action>, mut s: Desk) ne
                 pump = move step
             }
             .On { msg } => {
-                follow_caret(mut s,w,msg)
+                resolve(mut s,w,msg)
                 let cmds = ui.dispatch_prepare(mut w)
                 let after = desktop_update(mut s,move msg,move cmds)
                 ui.dispatch_commit(mut w,move after)
@@ -109,9 +142,7 @@ priv fn type_into(mut f: ui.TextField, change: ui.FieldChange, prose: bool) {
             _ => false
         }
         if ends && lo < f.value.len() && f.value.byte(lo) == key {
-            f.select(lo+1,lo+1)
-            // The scene ignores a caret it has already seen at this revision.
-            f.rev += 1
+            put_caret(mut f,lo+1,lo+1)
             return
         }
         if pair_end(key) != 0 && pairs_at(f.value,lo,key) {
@@ -145,8 +176,7 @@ priv fn break_line(mut s: Desk, i: u64) {
     let open = last == '{' || last == '(' || last == '['
     let split = open && hi < f.value.len() && f.value.byte(hi) == pair_end(last)
     let inner = if last == '{' || split { "$pad    " } else { pad.clone() }
-    if split {
-        split_line(mut s,i,"\n$inner\n$pad")
-        s.lines[i+1].select(inner.len(),inner.len())
-    } else { split_line(mut s,i,"\n$inner") }
+    let at = Spot { row: i, at: lo }
+    let end = replace_code(mut s,at,Spot { row: i, at: hi },if split { "\n$inner\n$pad" } else { "\n$inner" })
+    if split { s.lines[end.row-1].select(inner.len(),inner.len()) }
 }

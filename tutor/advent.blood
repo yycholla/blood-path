@@ -52,13 +52,29 @@ priv fn winter_reset(from: Demo) -> Demo {
     move d
 }
 
+// A dollar sign would start interpolation in a Blood literal. Two make one.
+priv fn literal(text: str) -> str { quoted(text).replace("$","$$$$") }
+
 priv fn winter_driver(d: Demo) -> str {
     let body = "namespace lab\n\npub fn main() fails { std.sys.IoError } {\nlet out: Vec<str> = []\n"
-    for f in d.frames {
-        // A dollar sign would start interpolation in a Blood literal.
-        body.push("out.push(std.text.show(solve(${quoted(f.panel.rows[0]).replace("$","\\$")})))\n")
-    }
+    for f in d.frames { body.push("out.push(std.text.show(solve(${literal(f.panel.rows[0])})))\n") }
     body.push("provide { std.sys.Host } { std.sys.Stdio.write_out(std.json.encode(out))? }\n}\n")
+    move body
+}
+
+// The examples, then the learner's own input when it has been downloaded.
+priv fn winter_trace(mut d: Demo, input: str) -> str {
+    let body = "namespace lab\n\npub fn main() fails { std.sys.IoError, std.Malformed } {\nlet out: Vec<str> = []\n"
+    for i in 0..d.frames.len() {
+        body.push("${trace_case(i)}out.push(std.text.show(solve(${literal(d.frames[i].panel.rows[0])})))\n$TRACE_RESULT")
+    }
+    if !input.is_empty() {
+        let i = d.frames.len()
+        d.frames.push(Frame { label: "You", code: "solve(your puzzle input)", result: "", lit: false })
+        body.push("let own = provide { std.sys.Host } { std.sys.Fs.read_text(${literal(input)})? }\n")
+        body.push("${trace_case(i)}out.push(std.text.show(solve(own)))\n$TRACE_RESULT")
+    }
+    body.push("}\n")
     move body
 }
 

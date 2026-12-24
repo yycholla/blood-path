@@ -15,7 +15,7 @@ priv fn test_args() -> Vec<str> { ["test","--timeout","8","--json"] }
 
 priv fn failure_text(name: str, result: Observation) -> str {
     let label = std.text.strip_prefix(name,"lab.") ?? name
-    let raw = if result.detail.trim().is_empty() { result.stderr.trim() } else { result.detail.trim() }
+    let (printed,raw) = split_prints(if result.detail.trim().is_empty() { result.stderr.trim() } else { result.detail.trim() })
     let title = "× $label"
     let reason = raw.clone()
     if raw.starts_with("blood failure: assert failed in ") {
@@ -29,7 +29,7 @@ priv fn failure_text(name: str, result: Observation) -> str {
         if reason.is_empty() { reason = "Assertion failed" }
     }
     if reason.is_empty() { reason = result.stop.clone() }
-    "$title\n$reason"
+    "$title\n$reason${printed_text(printed)}"
 }
 
 priv fn test_output(stdout: str, stderr: str, ok: bool) -> str {

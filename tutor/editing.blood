@@ -1,0 +1,293 @@
+namespace tutor
+
+// Selections, clipboard and undo across the editor's lines. Each line is its
+// own field, so a selection within one line is the field's own. A longer one
+// is a Stretch, with the focused field's caret at its head.
+
+@derive(Copy, Eq)
+priv struct Spot { priv row: u64, priv at: u64 }
+
+@derive(Copy)
+priv struct Stretch { priv from: Spot, priv to: Spot }
+
+@derive(Copy)
+priv enum Step { Up, Down, Left, Right, Home, End }
+
+priv struct History {
+    priv undo: Vec<str> = []
+    priv redo: Vec<str> = []
+    // Typing or erasing on one line without a pause is one step.
+    priv burst: Burst = .Other
+    priv row: u64 = 0
+    priv time: u64 = 0
+}
+
+@derive(Copy, Eq)
+priv enum Burst { Other, Typing, Erasing }
+
+priv const HISTORY: u64 = 200
+priv const PAUSE_NS: u64 = 1000000000
+
+// The scene ignores a caret it has already seen at this revision, so move on.
+priv fn put_caret(mut f: ui.TextField, anchor: u64, caret: u64) {
+    f.select(anchor,caret)
+    f.rev += 1
+}
+
+priv fn ordered(a: Spot, b: Spot) -> (Spot,Spot) {
+    if b.row < a.row || (b.row == a.row && b.at < a.at) { (b,a) } else { (a,b) }
+}
+
+// What a key on line i acts on.
+priv fn held(s: Desk, i: u64) -> (Spot,Spot) {
+    if s.span is .Some(span) { return ordered(span.from,span.to) }
+    let at = s.lines[i].selection
+    ordered(Spot { row: i, at: at.anchor },Spot { row: i, at: at.caret })
+}
+
+priv fn select_code(mut s: Desk, from: Spot, to: Spot, mut cmds: ui.Cmds<Action>) {
+    if from.row == to.row {
+        s.span = .None
+        put_caret(mut s.lines[to.row],from.at,to.at)
+    } else {
+        s.span = .Some(Stretch { from, to })
+        put_caret(mut s.lines[to.row],to.at,to.at)
+    }
+    cmds.focus(line_id(to.row))
+}
+
+priv fn code_text(s: Desk, a: Spot, b: Spot) -> str {
+    let out = ""
+    for i in a.row..=b.row {
+        let line = s.lines[i].value
+        if i > a.row { out.push("\n") }
+        let start = if i == a.row { a.at } else { 0 }
+        let end = if i == b.row { b.at } else { line.len() }
+        out.push(line[start..end])
+    }
+    out
+}
+
+// Put text in place of a range and leave the caret after it.
+priv fn replace_code(mut s: Desk, a: Spot, b: Spot, text: str) -> Spot {
+    s.span = .None
+    let head = s.lines[a.row].value[0..a.at].clone()
+    let tail = s.lines[b.row].value[b.at..s.lines[b.row].value.len()].clone()
+    let rows = fields("$head$text$tail")
+    let last = rows.len()-1
+    let end = Spot { row: a.row+last, at: rows[last].value.len()-tail.len() }
+    // A field that takes over a line's place must not look like the old one.
+    let rev = s.lines[a.row].rev
+    for i in a.row..=b.row { rev = std.num.max(rev,s.lines[i].rev) }
+    let lines: Vec<ui.TextField> = []
+    for i in 0..a.row { lines.push(s.lines[i].clone()) }
+    for row in rows { let f = row.clone(); f.rev = rev+1; lines.push(move f) }
+    for i in b.row+1..s.lines.len() { lines.push(s.lines[i].clone()) }
+    s.lines = move lines
+    s.lines[end.row].select(end.at,end.at)
+    end
+}
+
+priv fn indent_code(mut s: Desk, i: u64, mut cmds: ui.Cmds<Action>) {
+    let .Some(span) = s.span else { let _ = s.lines[i].paste("    "); return }
+    let (a,b) = ordered(span.from,span.to)
+    for k in a.row..=b.row {
+        // A selection ending at a margin has not reached that line.
+        if s.lines[k].value.is_empty() || (k == b.row && b.at == 0) { continue }
+        s.lines[k].set("    ${s.lines[k].value}")
+    }
+    let from = pushed(s,span.from)
+    let to = pushed(s,span.to)
+    select_code(mut s,from,to,mut cmds)
+}
+
+// A spot moved along with its line's new indentation.
+priv fn pushed(s: Desk, p: Spot) -> Spot { Spot { row: p.row, at: if p.at == 0 { 0 } else { p.at+4 } } }
+
+priv fn extend_code(mut s: Desk, i: u64, step: Step, mut cmds: ui.Cmds<Action>) {
+    let at = s.lines[i].selection
+    let from = if s.span is .Some(span) { span.from } else { Spot { row: i, at: at.anchor } }
+    let to = Spot { row: i, at: at.caret }
+    let line = s.lines[i].value
+    let last = s.lines.len()-1
+    match step {
+        .Up => { to = if i == 0 { Spot { row: 0, at: 0 } } else { beside(s,i-1,at.caret) } }
+        .Down => { to = if i == last { Spot { row: i, at: line.len() } } else { beside(s,i+1,at.caret) } }
+        .Left => { to = if at.caret > 0 { Spot { row: i, at: ui.edit_step(line,0,line.len(),at.caret,false,.Grapheme) } } else if i > 0 { Spot { row: i-1, at: s.lines[i-1].value.len() } } else { to } }
+        .Right => { to = if at.caret < line.len() { Spot { row: i, at: ui.edit_step(line,0,line.len(),at.caret,true,.Grapheme) } } else if i < last { Spot { row: i+1, at: 0 } } else { to } }
+        .Home => { to.at = 0 }
+        .End => { to.at = line.len() }
+    }
+    select_code(mut s,from,to,mut cmds)
+}
+
+// The same column on another line, or its end.
+priv fn beside(s: Desk, row: u64, at: u64) -> Spot {
+    Spot { row, at: s.lines[row].value.floor_char_boundary(std.num.min(at,s.lines[row].value.len())) }
+}
+
+// Drop a long selection. Left and Up leave the caret at its start.
+priv fn collapse_code(mut s: Desk, step: Step, mut cmds: ui.Cmds<Action>) {
+    let .Some(span) = s.span else { return }
+    let (a,b) = ordered(span.from,span.to)
+    let to = match step {
+        .Left => a
+        .Right => b
+        .Up => if a.row > 0 { beside(s,a.row-1,a.at) } else { a }
+        .Down => if b.row+1 < s.lines.len() { beside(s,b.row+1,b.at) } else { b }
+        .Home => Spot { row: span.to.row, at: 0 }
+        .End => Spot { row: span.to.row, at: s.lines[span.to.row].value.len() }
+    }
+    select_code(mut s,to,to,mut cmds)
+}
+
+// Text for the editor: spaces for tabs and one kind of line ending.
+priv fn pasteable(text: str) -> str { text.replace("\r\n","\n").replace("\r","\n").replace("\t","    ") }
+
+// Typing over a selection that covers several lines.
+priv fn type_over(mut s: Desk, change: ui.FieldChange, mut cmds: ui.Cmds<Action>) {
+    let .Some(span) = s.span else { return }
+    let (a,b) = ordered(span.from,span.to)
+    let close: u8 = if change.text.len() == 1 && (change.operation is .Type | .Commit) { pair_end(change.text.byte(0)) } else { 0 }
+    if close != 0 {
+        let _ = replace_code(mut s,b,b,std.text.from_scalar(close.to_u32()))
+        let _ = replace_code(mut s,a,a,change.text)
+        select_code(mut s,Spot { row: a.row, at: a.at+1 },b,mut cmds)
+        return
+    }
+    let end = replace_code(mut s,a,b,change.text)
+    cmds.focus(line_id(end.row))
+}
+
+// Remember the code before an edit.
+priv fn remember(mut h: History, before: str, burst: Burst, row: u64, time: u64) {
+    let joined = burst != .Other && burst == h.burst && row == h.row && time >= h.time && time-h.time < PAUSE_NS && !h.undo.is_empty()
+    h.burst = burst
+    h.row = row
+    h.time = time
+    h.redo.clear()
+    if joined { return }
+    if h.undo.len() == HISTORY { let _ = h.undo.try_remove(0) }
+    h.undo.push(before.clone())
+}
+
+priv fn step_history(mut s: Desk, back: bool, mut cmds: ui.Cmds<Action>) {
+    let now = source(s)
+    let next = if back { s.history.undo.pop() ?? return } else { s.history.redo.pop() ?? return }
+    s.history.burst = .Other
+    // Leave the caret at the end of what changed.
+    let tail: u64 = 0
+    let least = std.num.min(now.len(),next.len())
+    while tail < least && now.byte(now.len()-1-tail) == next.byte(next.len()-1-tail) { tail += 1 }
+    let head: u64 = 0
+    while head < least-tail && now.byte(head) == next.byte(head) { head += 1 }
+    let at = next.floor_char_boundary(std.num.max(head,next.len()-tail))
+    if back { s.history.redo.push(move now) } else { s.history.undo.push(move now) }
+    let last = s.lines.len()-1
+    let _ = replace_code(mut s,Spot { row: 0, at: 0 },Spot { row: last, at: s.lines[last].value.len() },next)
+    let row: u64 = 0
+    while row+1 < s.lines.len() && at > s.lines[row].value.len() { at -= s.lines[row].value.len()+1; row += 1 }
+    select_code(mut s,Spot { row, at },Spot { row, at },mut cmds)
+}
+
+// The place in the code nearest the pointer.
+priv fn code_spot(s: Desk, w: ui.Scene<Action>, x: f32, y: f32) -> Option<Spot> {
+    let best: Option<u64> = .None
+    let far = 0.0f32
+    for i in 0..s.lines.len() {
+        let r = w.rect_of(line_id(i)) ?? continue
+        let d = away(y,r.y,r.h)
+        if best is .None || d < far { best = .Some(i); far = d }
+    }
+    let row = best?
+    let r = w.rect_of(line_id(row))?
+    let line = s.lines[row].value
+    let left = r.x+8.0
+    // A line wider than the pane slides inside its field.
+    if w.slab.v.decl.find(line_id(row)) is .Some(node) {
+        for slide in w.slab.shown.field_slides { if slide.node == node { left += slide.dx } }
+    }
+    let n = std.num.max(0.0,(x-left)/code_cell(w,row,line)+0.5).to_u64()
+    .Some(Spot { row, at: char_at(line,n) })
+}
+
+// The colored copy of a line gives the width of a character.
+priv fn code_cell(w: ui.Scene<Action>, row: u64, line: str) -> f32 {
+    let tree = w.slab.v.decl
+    let ink = ui.key("desk").child("body").child("work").child("right").child("editor").child("row$row").child("code").child("ink")
+    let .Some(node) = tree.find(ink) else { return 9.0 }
+    let width: f32 = 0.0
+    for k in node.to_u64()+1..tree.end[node.to_u64()].to_u64() { if w.rect_of(tree.id[k]) is .Some(r) { width += r.w } }
+    let n = count_chars(line)
+    if n == 0 || width <= 0.0 { 9.0 } else { width/n.to_f32() }
+}
+
+priv fn press_code(mut s: Desk, w: ui.Scene<Action>, p: Press) {
+    let .Some(spot) = code_spot(s,w,p.x,p.y) else { return }
+    s.picked = Picked {}
+    let from = spot
+    if p.shift && s.caret_row < s.lines.len() {
+        from = if s.span is .Some(span) { span.from } else { Spot { row: s.caret_row, at: s.lines[s.caret_row].selection.anchor } }
+    } else if p.clicks == 2 {
+        let line = s.lines[spot.row].value
+        let (lo,hi) = ui.edit_run(line,0,line.len(),spot.at)
+        from.at = lo
+        spot.at = hi
+    } else if p.clicks > 2 {
+        from.at = 0
+        spot.at = s.lines[spot.row].value.len()
+    }
+    s.grab = from
+    s.reach = spot
+    s.holding = .Code
+}
+
+// Shade one line's part of a long selection.
+priv fn shade_code(mut v: ui.View<Action>, s: Desk, i: u64, font: ui.Font) {
+    let .Some(span) = s.span else { return }
+    let (a,b) = ordered(span.from,span.to)
+    if i < a.row || i > b.row { return }
+    let line = s.lines[i].value
+    let from = line.floor_char_boundary(if i == a.row { std.num.min(a.at,line.len()) } else { 0 })
+    let to = line.floor_char_boundary(if i == b.row { std.num.min(b.at,line.len()) } else { line.len() })
+    // Show the line break as a sliver.
+    let rest: f32 = if i < b.row { 5.0 } else { 0.0 }
+    let x = if from == 0 { 0.0 } else { v.measure_text(line[0..from],font) }
+    let w = (if to > from { v.measure_text(line[from..to],font) } else { 0.0 })+rest
+    let base = held_color()
+    v.row("held",ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { blocks_input: false }) }) { mut v =>
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(8.0+x,0.0,w,26.0), fill: ui.Color { a: 0.75, ..base } })
+    }
+}
+
+priv fn code_keys(mut v: ui.View<Action>, s: Desk, i: u64) {
+    let ctrl = ui.Mods { cmd: true }
+    let shift = ui.Mods { shift: true }
+    v.on_key(.Char { ch: 'a' },ctrl,.SelectAll)
+    v.on_key(.Char { ch: 'c' },ctrl,.CopyCode(i))
+    v.on_key(.Char { ch: 'x' },ctrl,.CutCode(i))
+    v.on_key(.Char { ch: 'v' },ctrl,.PasteCode(i))
+    v.on_key(.Char { ch: 'z' },ctrl,.Undo(true))
+    v.on_key(.Char { ch: 'y' },ctrl,.Undo(false))
+    v.on_key(.Char { ch: 'z' },ui.Mods { cmd: true, shift: true },.Undo(false))
+    v.on_key(.Up,shift,.Extend(i,.Up))
+    v.on_key(.Down,shift,.Extend(i,.Down))
+    if s.span is .Some(_) {
+        v.on_key(.Left,shift,.Extend(i,.Left))
+        v.on_key(.Right,shift,.Extend(i,.Right))
+        v.on_key(.Home,shift,.Extend(i,.Home))
+        v.on_key(.End,shift,.Extend(i,.End))
+        v.on_key(.Left,ui.Mods {},.Collapse(.Left))
+        v.on_key(.Right,ui.Mods {},.Collapse(.Right))
+        v.on_key(.Up,ui.Mods {},.Collapse(.Up))
+        v.on_key(.Down,ui.Mods {},.Collapse(.Down))
+        v.on_key(.Home,ui.Mods {},.Collapse(.Home))
+        v.on_key(.End,ui.Mods {},.Collapse(.End))
+        v.on_key(.Left,ctrl,.Collapse(.Left))
+        v.on_key(.Right,ctrl,.Collapse(.Right))
+        v.on_key(.Escape,ui.Mods {},.Collapse(.Right))
+        v.on_key(.Delete,ui.Mods {},.Rub(i))
+        v.on_key(.Backspace,ctrl,.Rub(i))
+        v.on_key(.Delete,ctrl,.Rub(i))
+    }
+}

@@ -1,0 +1,279 @@
+namespace tutor
+
+// Selecting and copying text the learner cannot edit.
+//
+// say() draws a run of text whose inner node has one of the three keys below.
+// While the pointer drags, text_runs() finds those nodes in the last frame, so
+// the lesson, demo, tests, answer and output need no code of their own.
+
+// How a row continues the one above it: a new line, a wrap at a space or a wrap inside a word.
+priv const SAY: str = "say"
+priv const SOFT: str = "soft"
+priv const CHOP: str = "chop"
+
+@derive(Copy)
+priv struct Range { priv from: u64, priv to: u64 }
+
+@derive(Copy)
+priv struct Point { priv id: ui.Id = ui.Id.none(), priv at: u64 = 0 }
+
+priv struct Picked {
+    priv root: ui.Id = ui.Id.none()
+    priv anchor: Point = Point {}
+    priv head: Point = Point {}
+    priv marks: Map<u64,Range> = Map.new()
+    priv text: str = ""
+}
+
+@derive(Copy)
+priv struct Press { priv row: Option<u64>, priv x: f32, priv y: f32, priv clicks: u32, priv shift: bool }
+
+@derive(Copy, Eq)
+priv enum Holding { Nothing, Code, Text }
+
+priv struct Piece {
+    priv id: ui.Id
+    priv text: str
+    priv rect: ui.Rect
+    priv cell: f32
+    priv how: str
+    priv seen: bool
+}
+
+priv fn held_color() -> ui.Color { ui.Color.srgb(120,28,46,1.0) }
+
+priv fn count_chars(text: str) -> u64 {
+    let n: u64 = 0
+    for _ in text.chars() { n += 1 }
+    n
+}
+
+// The byte where character n starts, or the end.
+priv fn char_at(text: str, n: u64) -> u64 {
+    let at: u64 = 0
+    let k: u64 = 0
+    while k < n && at < text.len() { at += std.text.decode_char(text,at).len; k += 1 }
+    at
+}
+
+// Shade part of a line. A blank line inside the selection still shows a sliver.
+priv fn shade(mut v: ui.View<Action>, picked: Picked, id: ui.Id, text: str, font: ui.Font, left: f32, height: f32, color: ui.Color) {
+    let range = picked.marks.lookup(id.bits) ?? return
+    let to = text.floor_char_boundary(std.num.min(range.to,text.len()))
+    let from = text.floor_char_boundary(std.num.min(range.from,to))
+    if from == to && !text.is_empty() { return }
+    let x = if from == 0 { 0.0 } else { v.measure_text(text[0..from],font) }
+    let w = if text.is_empty() { 5.0 } else { v.measure_text(text[from..to],font) }
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(left+x,0.0,w,height), fill: color })
+}
+
+// One row of selectable text.
+priv fn say(mut v: ui.View<Action>, picked: Picked, key: str, text: str, font: ui.Font, color: ui.Color, how: str = SAY, light: bool = false) {
+    let id = v.scope_id().child(key).child(how)
+    v.row(key,ui.Box { w: .Hug }) { mut v =>
+        shade(mut v,picked,id,text,font,0.0,font.size_pt*1.5,if light { grey(245) } else { held_color() })
+        v.text(how,text,v.style(ui.Style { font, color: .Some(color) }))
+    }
+}
+
+priv struct Strip { priv text: str, priv how: str }
+
+priv fn strips(text: str, columns: u64) -> Vec<Strip> {
+    let out: Vec<Strip> = []
+    let rest = text.clone()
+    let how = SAY
+    while count_chars(rest) > columns {
+        let edge = char_at(rest,columns)
+        let indent = rest.len()-std.text.trim_start(rest).len()
+        // A space just past the edge still ends a full row.
+        let cut = edge
+        while cut > indent && rest.byte(cut) != 32 { cut -= 1 }
+        let next = if cut > indent {
+            out.push(Strip { text: rest[0..cut].clone(), how: how.clone() })
+            how = SOFT
+            rest[cut+1..rest.len()].clone()
+        } else {
+            out.push(Strip { text: rest[0..edge].clone(), how: how.clone() })
+            how = CHOP
+            rest[edge..rest.len()].clone()
+        }
+        rest = move next
+    }
+    out.push(Strip { text: move rest, how: move how })
+    out
+}
+
+// Selectable text that wraps. Rows are laid out here so each can be shaded.
+priv fn passage(mut v: ui.View<Action>, picked: Picked, key: str, text: str, width: f32, font: ui.Font, color: ui.Color) {
+    let cell = std.num.max(1.0,v.measure_text("0000000000",font)/10.0)
+    let rows = strips(text,std.num.max(8.0,width/cell).to_u64())
+    v.col(key,ui.Box { w: .Fill }) { mut v =>
+        for i in 0..rows.len() { say(mut v,picked,"row$i",rows[i].text,font,color,rows[i].how) }
+    }
+}
+
+// Every selectable run under root in reading order, from the last frame.
+priv fn text_runs(w: ui.Scene<Action>, root: ui.Id) -> Vec<Piece> {
+    let out: Vec<Piece> = []
+    let tree = w.slab.v.decl
+    let first = (tree.find(root) ?? return out).to_u64()
+    for i in first+1..tree.end[first].to_u64() {
+        let parent = tree.id[tree.parent[i].to_u64()]
+        let id = tree.id[i]
+        let code = id == parent.child("tokens")
+        let how = if code || id == parent.child(SAY) { SAY } else if id == parent.child(SOFT) { SOFT } else if id == parent.child(CHOP) { CHOP } else { continue }
+        let rect = w.rect_of(id) ?? continue
+        let text = node_text(w,i)
+        let width = rect.w
+        if code {
+            // A code line is drawn as one node per token.
+            width = 0.0
+            for k in i+1..tree.end[i].to_u64() {
+                text.push(node_text(w,k))
+                if w.rect_of(tree.id[k]) is .Some(part) { width += part.w }
+            }
+            rect = ui.Rect.new(rect.x+8.0,rect.y,width,rect.h)
+        }
+        let n = count_chars(text)
+        // Rows scrolled out of view keep a place in the frame. The pointer must not find them there.
+        let seen = true
+        let k = i
+        while k > first {
+            k = tree.parent[k].to_u64()
+            if tree.kind[k] is .Scroll && w.rect_of(tree.id[k]) is .Some(pane) {
+                if rect.y+rect.h <= pane.y || rect.y >= pane.y+pane.h { seen = false }
+            }
+        }
+        out.push(Piece { id, text: move text, rect, cell: if n > 0 { width/n.to_f32() } else { 9.0 }, how: how.clone(), seen })
+    }
+    out
+}
+
+priv fn node_text(w: ui.Scene<Action>, i: u64) -> str {
+    let tree = w.slab.v.decl
+    let at = tree.text_at[i].to_u64()
+    let len = tree.text_len[i].to_u64()
+    std.text.from_utf8_lossy(tree.bytes.view_of()[at..at+len])
+}
+
+priv fn same_row(a: Piece, b: Piece) -> bool {
+    std.f32.abs(a.rect.y+a.rect.h*0.5-b.rect.y-b.rect.h*0.5) < std.num.min(a.rect.h,b.rect.h)*0.5
+}
+
+priv fn away(at: f32, low: f32, size: f32) -> f32 { std.num.max(0.0,std.num.max(low-at,at-low-size)) }
+
+// The nearest visible row, then the nearest run on it.
+priv fn nearest(all: Vec<Piece>, x: f32, y: f32) -> Option<(u64,u64)> {
+    let best: Option<u64> = .None
+    let far = (0.0f32,0.0f32)
+    for i in 0..all.len() {
+        if !all[i].seen { continue }
+        let r = all[i].rect
+        let d = (away(y,r.y,r.h),away(x,r.x,r.w))
+        if best is .None || d.0 < far.0 || (d.0 == far.0 && d.1 < far.1) { best = .Some(i); far = d }
+    }
+    let i = best?
+    let p = all[i]
+    let n = std.num.max(0.0,(x-p.rect.x)/std.num.max(1.0,p.cell)+0.5).to_u64()
+    .Some((i,char_at(p.text,n)))
+}
+
+priv fn between(a: Piece, b: Piece) -> str {
+    if same_row(a,b) { return if b.rect.x-a.rect.x-a.rect.w > 8.0 { " " } else { "" } }
+    if b.how == SOFT { return " " }
+    if b.how == CHOP { return "" }
+    if b.rect.y-a.rect.y-a.rect.h > 12.0 { "\n\n" } else { "\n" }
+}
+
+// Work out what to shade and what a copy would hold.
+priv fn settle(mut p: Picked, all: Vec<Piece>) {
+    p.marks = Map.new()
+    p.text = ""
+    let a: Option<u64> = .None
+    let b: Option<u64> = .None
+    for i in 0..all.len() {
+        if all[i].id == p.anchor.id { a = .Some(i) }
+        if all[i].id == p.head.id { b = .Some(i) }
+    }
+    let .Some(i) = a else { return }
+    let .Some(j) = b else { return }
+    let back = j < i || (i == j && p.head.at < p.anchor.at)
+    let (first,from) = if back { (j,p.head.at) } else { (i,p.anchor.at) }
+    let (last,to) = if back { (i,p.anchor.at) } else { (j,p.head.at) }
+    if first == last && from == to { return }
+    for k in first..=last {
+        let text = all[k].text
+        let start = if k == first { std.num.min(from,text.len()) } else { 0 }
+        let end = if k == last { std.num.min(to,text.len()) } else { text.len() }
+        if k > first { p.text.push(between(all[k-1],all[k])) }
+        p.text.push(text[start..end])
+        p.marks.insert(all[k].id.bits,Range { from: start, to: end })
+    }
+}
+
+// The panel under the pointer. A selection never leaves the one it began in.
+priv fn panel_at(s: Desk, w: ui.Scene<Action>, x: f32, y: f32) -> ui.Id {
+    let body = ui.key("desk").child("body")
+    let right = body.child("work").child("right")
+    for id in [body.child("reader").child("article"),body.child("work").child("guide"),right.child("terminal"),right.child("demo"),right.child("tests${s.idx}"),right.child("editor")] {
+        if w.rect_of(id) is .Some(r) && away(x,r.x,r.w) == 0.0 && away(y,r.y,r.h) == 0.0 { return id }
+    }
+    ui.Id.none()
+}
+
+priv fn press_text(mut s: Desk, w: ui.Scene<Action>, p: Press) {
+    let root = panel_at(s,w,p.x,p.y)
+    let extend = p.shift && root == s.picked.root
+    if !extend { s.picked = Picked { root } }
+    if root.is_none() { return }
+    let all = text_runs(w,root)
+    let .Some((i,at)) = nearest(all,p.x,p.y) else { return }
+    let here = Point { id: all[i].id, at }
+    s.picked.head = here
+    if !extend || s.picked.anchor.id.is_none() { s.picked.anchor = here }
+    if p.clicks == 2 {
+        let (lo,hi) = ui.edit_run(all[i].text,0,all[i].text.len(),at)
+        s.picked.anchor.at = lo
+        s.picked.head.at = hi
+    } else if p.clicks > 2 {
+        let first = i
+        while first > 0 && same_row(all[first-1],all[i]) { first -= 1 }
+        let last = i
+        while last+1 < all.len() && same_row(all[last+1],all[i]) { last += 1 }
+        s.picked.anchor = Point { id: all[first].id, at: 0 }
+        s.picked.head = Point { id: all[last].id, at: all[last].text.len() }
+    }
+    s.holding = .Text
+    settle(mut s.picked,all)
+}
+
+priv fn pull_text(mut s: Desk, w: ui.Scene<Action>, x: f32, y: f32) {
+    let all = text_runs(w,s.picked.root)
+    let .Some((i,at)) = nearest(all,x,y) else { return }
+    s.picked.head = Point { id: all[i].id, at }
+    settle(mut s.picked,all)
+}
+
+priv fn pick_all(mut s: Desk, w: ui.Scene<Action>) {
+    let all = text_runs(w,s.picked.root)
+    if all.is_empty() { return }
+    let last = all.len()-1
+    s.picked.anchor = Point { id: all[0].id, at: 0 }
+    s.picked.head = Point { id: all[last].id, at: all[last].text.len() }
+    settle(mut s.picked,all)
+}
+
+// Report presses and drags with their place in the window. A field passes its line.
+priv fn selectable(mut v: ui.View<Action>, s: Desk, row: Option<u64>) {
+    let held = !(s.holding is .Nothing)
+    v.on_input { move ev =>
+        let x = ev.rect.x+ev.x
+        let y = ev.rect.y+ev.y
+        match ev.kind {
+            .Down { button, clicks } => if button is .Left { .Send(.Press(Press { row, x, y, clicks, shift: ev.mods.shift })) } else { .Pass }
+            .Move => if held { .Send(.Pull(x,y)) } else { .Pass }
+            .Up { .. } | .Cancel => if held { .Send(.Release) } else { .Pass }
+            _ => .Pass
+        }
+    }
+}

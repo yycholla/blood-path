@@ -1,0 +1,153 @@
+namespace tutor
+
+priv fn bench(text: str, page: str) -> Desk needs { Grammar } {
+    let spec = Spec { title: "First", difficulty: "beginner", estimated_minutes: 7, r#type: "exercise",
+        knowledge: Knowledge { r#requires: [], teaches: ["#values"], expands: [] },
+        content: Content { lesson: "", hint: "", solution: "", practice: "" },
+        exercise: Exercise { source: "exercise.blood", tests: "exercise_tests.blood", inputs: [] } }
+    let item = Lesson { relative: "modules/none/none", group: "", description: "", path: "/nonexistent", spec: move spec }
+    Desk { root: "", items: [move item], progress: Progress { version: 1, results: [] }, idx: 0,
+        lines: fields(text), syntax: highlight(text), saved: text.clone(), pages: [page.clone(),"","",""] }
+}
+
+priv const CTRL: ui.Mods = ui.Mods { cmd: true }
+priv const SHIFT: ui.Mods = ui.Mods { shift: true }
+
+priv fn letter(mut s: Desk, mut w: ui.Scene<Action>, mut sh: ui.FakeShell, c: u32) needs { std.sys.Host, Grammar, LanguageServer, PreviewHost } {
+    send(mut s,mut w,mut sh,.Key { key: .Char { ch: c }, mods: CTRL })
+}
+
+priv fn drag(mut s: Desk, mut w: ui.Scene<Action>, mut sh: ui.FakeShell, from: (f32,f32), to: (f32,f32)) needs { std.sys.Host, Grammar, LanguageServer, PreviewHost } {
+    send(mut s,mut w,mut sh,.Down { x: from.0, y: from.1 })
+    send(mut s,mut w,mut sh,.Move { x: to.0, y: to.1 })
+    send(mut s,mut w,mut sh,.Up { x: to.0, y: to.1 })
+}
+
+test "a drag across lines cuts, pastes and undoes as one step" {
+    provide { std.sys.Host, Grammar, LanguageServer, PreviewHost } {
+        let text = "namespace lab\nalpha one\nbeta two\ngamma"
+        let s = bench(text,"Read this.")
+        let w = ui.Scene.open<Action>(1024,1360.0,860.0)
+        defer w.close()
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(s,mut sh,ui.OutlineText {},draw)
+        let a = w.rect_of(line_id(1)) ?? ui.Rect.zero()
+        let b = w.rect_of(line_id(2)) ?? ui.Rect.zero()
+        let cell = code_cell(w,1,s.lines[1].value)
+        drag(mut s,mut w,mut sh,(a.x+8.0+cell*6.0,a.y+13.0),(b.x+8.0+cell*4.0,b.y+13.0))
+        letter(mut s,mut w,mut sh,'c')
+        assert (s.clip ?? "") == "one\nbeta"
+        letter(mut s,mut w,mut sh,'x')
+        assert source(s) == "namespace lab\nalpha  two\ngamma" && s.span is .None
+        letter(mut s,mut w,mut sh,'z')
+        assert source(s) == text
+        send(mut s,mut w,mut sh,.Key { key: .Char { ch: 'z' }, mods: ui.Mods { cmd: true, shift: true } })
+        assert source(s) == "namespace lab\nalpha  two\ngamma"
+        letter(mut s,mut w,mut sh,'z')
+        s.pasted = "x\r\n\ty"
+        letter(mut s,mut w,mut sh,'a')
+        letter(mut s,mut w,mut sh,'v')
+        assert source(s) == "x\n    y"
+        send(mut s,mut w,mut sh,.Commit { text: "!" })
+        assert source(s) == "x\n    y!"
+        letter(mut s,mut w,mut sh,'z')
+        letter(mut s,mut w,mut sh,'z')
+        assert source(s) == text
+    }
+}
+
+test "shift and arrows select across lines, and keys act on the whole selection" {
+    provide { std.sys.Host, Grammar, LanguageServer, PreviewHost } {
+        let s = bench("abc\ndef\n\nghi","Read this.")
+        let w = ui.Scene.open<Action>(1024,1360.0,860.0)
+        defer w.close()
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(s,mut sh,ui.OutlineText {},draw)
+        send(mut s,mut w,mut sh,.Focus { id: line_id(0) })
+        press(mut s,mut w,mut sh,.Home)
+        press(mut s,mut w,mut sh,.Right)
+        send(mut s,mut w,mut sh,.Key { key: .Down, mods: SHIFT })
+        send(mut s,mut w,mut sh,.Key { key: .Right, mods: SHIFT })
+        letter(mut s,mut w,mut sh,'c')
+        assert (s.clip ?? "") == "bc\nde"
+        press(mut s,mut w,mut sh,.Tab)
+        assert source(s) == "    abc\n    def\n\nghi"
+        letter(mut s,mut w,mut sh,'c')
+        assert (s.clip ?? "") == "bc\n    de"
+        // A bracket wraps. Another key replaces.
+        send(mut s,mut w,mut sh,.Commit { text: "(" })
+        assert source(s) == "    a(bc\n    de)f\n\nghi"
+        send(mut s,mut w,mut sh,.Commit { text: "z" })
+        assert source(s) == "    a(z)f\n\nghi"
+        send(mut s,mut w,mut sh,.Key { key: .Down, mods: SHIFT })
+        press(mut s,mut w,mut sh,.Left)
+        assert s.span is .None && s.lines[0].selection.caret == 7
+        send(mut s,mut w,mut sh,.Key { key: .Down, mods: SHIFT })
+        press(mut s,mut w,mut sh,.Backspace)
+        assert source(s) == "    a(z\nghi"
+        letter(mut s,mut w,mut sh,'a')
+        press(mut s,mut w,mut sh,.Enter)
+        assert source(s) == "\n"
+    }
+}
+
+test "typing without a pause is one undo step and a held caret returns" {
+    provide { std.sys.Host, Grammar, LanguageServer, PreviewHost } {
+        let s = bench("a\nb","Read this.")
+        let w = ui.Scene.open<Action>(1024,1360.0,860.0)
+        defer w.close()
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(s,mut sh,ui.OutlineText {},draw)
+        send(mut s,mut w,mut sh,.Focus { id: line_id(1) })
+        for c in ["c","d","e"] { send(mut s,mut w,mut sh,.Commit { text: c.clone() }) }
+        assert source(s) == "a\nbcde"
+        letter(mut s,mut w,mut sh,'z')
+        assert source(s) == "a\nb" && s.lines[1].selection.caret == 1
+        letter(mut s,mut w,mut sh,'z')
+        letter(mut s,mut w,mut sh,'y')
+        assert source(s) == "a\nbcde"
+    }
+}
+
+test "lesson and output text can be dragged over, extended and copied" {
+    provide { std.sys.Host, Grammar, LanguageServer, PreviewHost } {
+        let s = bench("abc","One `two` three.\n\nLast line.")
+        s.output = "first line\n\nthird line"
+        let w = ui.Scene.open<Action>(1024,1360.0,860.0)
+        defer w.close()
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(s,mut sh,ui.OutlineText {},draw)
+        let work = ui.key("desk").child("body").child("work")
+        let all = text_runs(w,work.child("guide"))
+        let one = for p in all { if p.text == "One " { break p.clone() } } else { assert false; return }
+        let end = for p in all { if p.text == "Last line." { break p.clone() } } else { assert false; return }
+        drag(mut s,mut w,mut sh,(one.rect.x+1.0,one.rect.y+5.0),(end.rect.x+end.cell*4.0,end.rect.y+5.0))
+        assert s.picked.text == "One two three.\n\nLast"
+        letter(mut s,mut w,mut sh,'c')
+        assert (s.clip ?? "") == "One two three.\n\nLast"
+        // Output keeps its blank lines, and a drag stays in its panel.
+        let log = text_runs(w,work.child("right").child("terminal"))
+        assert log.len() == 3
+        drag(mut s,mut w,mut sh,(log[2].rect.x+500.0,log[2].rect.y+5.0),(one.rect.x,one.rect.y))
+        assert s.picked.text == "first line\n\nthird line"
+        letter(mut s,mut w,mut sh,'a')
+        assert s.picked.text == "first line\n\nthird line"
+        // A press in the code drops it.
+        let field = w.rect_of(line_id(0)) ?? ui.Rect.zero()
+        send(mut s,mut w,mut sh,.Down { x: field.x+9.0, y: field.y+13.0 })
+        send(mut s,mut w,mut sh,.Up { x: field.x+9.0, y: field.y+13.0 })
+        assert s.picked.text.is_empty() && s.holding is .Nothing
+        send(mut s,mut w,mut sh,.Commit { text: "z" })
+        assert source(s) == "zabc"
+    }
+}
+
+test "wrapped rows copy back as one line" {
+    let rows = strips("  one two three",9)
+    assert rows.len() == 2 && rows[0].text == "  one two" && rows[1].text == "three" && rows[1].how == SOFT
+    let long = strips("abcdefghij",4)
+    assert long.len() == 3 && long[2].text == "ij" && long[2].how == CHOP
+    assert strips("",4).len() == 1
+    let sheet = sheet_rows("one two\nthree four\n\nfive",9)
+    assert sheet[1].text == "three" && sheet[1].how == SOFT && sheet[sheet.len()-1].how == SAY
+}

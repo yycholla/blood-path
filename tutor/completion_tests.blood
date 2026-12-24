@@ -101,7 +101,7 @@ test "completion keys accept, move, dismiss and leave Enter alone" {
         w.input_with(mut s,.Key { key: .Escape },draw,update)
         assert s.hints.items.is_empty()
         let _ = w.step_with(s,mut sh,ui.OutlineText {},draw)
-        w.input_with(mut s,.Key { key: .Space, mods: ui.Mods { ctrl: true } },draw,update)
+        w.input_with(mut s,.Key { key: .Space, mods: ui.Mods { cmd: true } },draw,update)
         assert !s.hints.items.is_empty()
         let _ = w.step_with(s,mut sh,ui.OutlineText {},draw)
         // Without an arrow key, Enter still starts a line.

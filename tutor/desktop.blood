@@ -3,8 +3,9 @@ namespace tutor
 priv enum Action {
     LessonTick(u64), Reading(bool),
     Source(bool), ToggleOutput, BeginResize(f32), ResizePanel(bool,f32,Pull), PreviewRun(u64,bool), ResizeGuide(f32,Pull), Touch(Bar,Grip), LetGo, SplashTick, Modules, Demo(Control), Timeline, Skill(str), Filter(u64), Save, Topic(str), Open(u64), Tab(u64), Edit(u64, ui.FieldChange), Split(u64), Rub(u64),
+    Press(Press), Pull(f32,f32), Release, Copy, PickAll, SelectAll, CopyCode(u64), CutCode(u64), PasteCode(u64), Undo(bool), Extend(u64,Step), Collapse(Step),
     Tests(bool), Answer, Inspect(u64,bool), Poll(u64), Jump(u64,u64), Dismiss, Focus(u64), Indent(u64), Run(bool), Execute(bool), Reload, Discard, Cancel,
-    Suggest(u64), Accept(u64), Hint(bool), CloseHints, Sync, SyncRun, Home, Advent(u64), Reset(bool), SpillTick(u64)
+    Suggest(u64), Accept(u64), Hint(bool), CloseHints, Sync, SyncRun, Home, Advent(u64), Reset(bool), SpillTick(u64), Launch, Follow(u64), Halt
 }
 
 // The draggable bars between panes.
@@ -60,6 +61,19 @@ priv struct Desk {
     priv lines: Vec<ui.TextField> = []
     // Scene time of the last editing key, so held Backspace undoes in one step.
     priv now: u64 = 0
+    // A selection in the code, and one in the text around it.
+    priv span: Option<Stretch> = .None
+    priv picked: Picked = Picked {}
+    priv holding: Holding = .Nothing
+    priv grab: Spot = Spot { row: 0, at: 0 }
+    priv reach: Spot = Spot { row: 0, at: 0 }
+    priv caret_row: u64 = 0
+    // The diagnostic clicked, or its count for the note above them.
+    priv tapped: Option<u64> = .None
+    // Text on its way to and from the system clipboard.
+    priv clip: Option<str> = .None
+    priv pasted: str = ""
+    priv history: History = History {}
     priv tests: bool = false
     priv compare: bool = false
     priv test_file: Reference = Reference {}
@@ -71,7 +85,9 @@ priv struct Desk {
     priv tick: u64 = 0
     priv syntax: Syntax = Syntax {}
     priv saved: str = ""
+    // Empty while the output pane belongs to a run.
     priv output: str = ""
+    priv run: RunLog = RunLog {}
     priv status: str = "Ready"
     priv busy: bool = false
     priv confirm: bool = false
@@ -158,12 +174,16 @@ priv fn load_lesson(mut s: Desk, idx: u64) needs { std.sys.Fs, Grammar } {
     s.saved = original.clone()
     s.lines = fields(original)
     s.syntax = highlight(original)
+    s.history = History {}
+    s.span = .None
+    s.picked = Picked {}
+    s.holding = .Nothing
     s.topic = ""
     s.tab = 0
     s.confirm = false
     s.success = false
     s.status = "Ready"
-    s.output = "Check verifies the code. Run tests checks your answer."
+    s.output = "Run shows what your code returns, plus anything you print with dbg(\"x = $$x\").\nRun tests checks your answer."
 }
 
 priv fn save_source(mut s: Desk) -> bool needs { std.sys.Fs } {
@@ -250,25 +270,6 @@ priv fn execute(mut s: Desk, tests: bool) needs { std.sys.Host, Grammar } fails 
         else { terminal_text("$ blood check    ${result.elapsed_ms} ms\n${result.stdout}${result.stderr}") }
 }
 
-priv fn split_line(mut s: Desk, i: u64, text: str) {
-    let f = s.lines[i]
-    let start = std.num.min(f.selection.anchor, f.selection.caret)
-    let end = std.num.max(f.selection.anchor, f.selection.caret)
-    let head = f.value[0..start].clone()
-    let tail = f.value[end..f.value.len()].clone()
-    let joined = "$head$text$tail"
-    let parts = fields(joined)
-    let n = parts.len()
-    let pos = parts[n-1].value.len() - tail.len()
-    let _ = s.lines.try_remove(i)
-    let j: u64 = 0
-    for part in parts {
-        s.lines.insert(i+j, part.clone()) catch { std.NotFound {} => return }
-        j += 1
-    }
-    s.lines[i+n-1].select(pos, pos)
-}
-
 priv fn line_id(i: u64) -> ui.Id {
     ui.key("desk").child("body").child("work").child("right").child("editor").child("row$i").child("code").child("field")
 }
@@ -282,6 +283,15 @@ priv fn update(mut s: Desk, move msg: Action, move cmds: ui.Cmds<Action>) -> ui.
         _ => false
     }
     if !keep { s.hints = Completion {} }
+    // Text that is about to change drops its selection.
+    let kept = keep || (msg is .Press(_) | .Pull(_,_) | .Release | .Copy | .PickAll | .Save | .LetGo | .BeginResize(_) | .ResizePanel(_,_,_) | .ResizeGuide(_,_))
+    if !kept { s.picked = Picked {} }
+    let (burst,row,time) = match msg {
+        .Edit(i,change) => (if s.span is .None && (change.operation is .Type) && change.text != " " { Burst.Typing } else { Burst.Other },i,change.time_ns)
+        .Rub(i) => (if s.span is .None { Burst.Erasing } else { Burst.Other },i,s.now)
+        _ => (Burst.Other,0u64,0u64)
+    }
+    let traveling = msg is .Undo(_)
     // The line to complete once the source is highlighted again.
     let typing: Option<u64> = .None
     let asked = false
@@ -401,10 +411,9 @@ priv fn update(mut s: Desk, move msg: Action, move cmds: ui.Cmds<Action>) -> ui.
         .Dismiss => { s.client.note = ""; s.client.pending = 0 }
         .Jump(i,col) => jump_to(mut s,mut cmds,i,col)
         .Edit(i, change) => {
-            if change.text.contains("\n") {
-                let old = s.lines.len()
-                split_line(mut s, i, change.text)
-                cmds.focus(line_id(i+s.lines.len()-old))
+            if s.span is .Some(_) {
+                if change.operation is .Select { s.span = .None; let _ = s.lines[i].apply_change(change) }
+                else { type_over(mut s,change,mut cmds) }
             } else {
                 let prose = in_prose(s,i,std.num.min(change.selection.anchor,change.selection.caret))
                 type_into(mut s.lines[i],change,prose)
@@ -412,13 +421,67 @@ priv fn update(mut s: Desk, move msg: Action, move cmds: ui.Cmds<Action>) -> ui.
             }
         }
         .Split(i) => {
-            break_line(mut s,i)
-            cmds.focus(line_id(i+1))
+            let (a,b) = held(s,i)
+            if s.span is .Some(_) { let _ = replace_code(mut s,a,b,"") }
+            break_line(mut s,a.row)
+            cmds.focus(line_id(a.row+1))
         }
-        .Indent(i) => { let _ = s.lines[i].paste("    ") }
+        .Indent(i) => indent_code(mut s,i,mut cmds)
+        .Press(p) => {
+            if s.holding is .Code { let from = s.grab; let to = s.reach; select_code(mut s,from,to,mut cmds) }
+            else if !(p.row is .Some(_)) { s.span = .None }
+            return move cmds
+        }
+        .Pull(_,_) => {
+            if s.holding is .Code { let from = s.grab; let to = s.reach; select_code(mut s,from,to,mut cmds) }
+            return move cmds
+        }
+        .Release => {
+            s.holding = .Nothing
+            let .Some(j) = s.tapped else { return move cmds }
+            s.tapped = .None
+            if j < s.client.problems.len() {
+                let p = s.client.problems[j].range.start
+                jump_to(mut s,mut cmds,p.line,p.character)
+            } else { s.client.note = ""; s.client.pending = 0 }
+        }
+        .PickAll => { return move cmds }
+        .Copy => { if !s.picked.text.is_empty() { s.clip = .Some(s.picked.text.clone()) }; return move cmds }
+        .SelectAll => {
+            let last = s.lines.len()-1
+            let end = s.lines[last].value.len()
+            select_code(mut s,Spot { row: 0, at: 0 },Spot { row: last, at: end },mut cmds)
+        }
+        .CopyCode(i) => {
+            let (a,b) = held(s,i)
+            if a != b { s.clip = .Some(code_text(s,a,b)) }
+            return move cmds
+        }
+        .CutCode(i) => {
+            let (a,b) = held(s,i)
+            if a == b { return move cmds }
+            s.clip = .Some(code_text(s,a,b))
+            let end = replace_code(mut s,a,b,"")
+            cmds.focus(line_id(end.row))
+        }
+        .PasteCode(i) => {
+            let text = pasteable(s.pasted)
+            s.pasted = ""
+            if text.is_empty() { return move cmds }
+            let (a,b) = held(s,i)
+            let end = replace_code(mut s,a,b,text)
+            cmds.focus(line_id(end.row))
+        }
+        .Undo(back) => step_history(mut s,back,mut cmds)
+        .Extend(i,step) => extend_code(mut s,i,step,mut cmds)
+        .Collapse(step) => collapse_code(mut s,step,mut cmds)
         .Rub(i) => {
             let at = s.lines[i].selection
-            if at.anchor != at.caret || at.caret > 0 {
+            if s.span is .Some(_) {
+                let (a,b) = held(s,i)
+                let end = replace_code(mut s,a,b,"")
+                cmds.focus(line_id(end.row))
+            } else if at.anchor != at.caret || at.caret > 0 {
                 let pair = at.anchor == at.caret && inside_pair(s.lines[i].value,at.caret)
                 let selection = if pair { ui.FieldSelection { anchor: at.caret-1, caret: at.caret+1 } } else { at }
                 let _ = s.lines[i].apply_change(ui.FieldChange { operation: .Backspace, selection, time_ns: s.now })
@@ -432,7 +495,7 @@ priv fn update(mut s: Desk, move msg: Action, move cmds: ui.Cmds<Action>) -> ui.
                 cmds.focus(line_id(i-1))
             }
         }
-        .Focus(i) => cmds.focus(line_id(i))
+        .Focus(i) => { s.span = .None; cmds.focus(line_id(i)) }
         .Tab(i) => { s.tab = i; s.topic = ""; s.compare = false }
         .Home => {
             if s.home || s.busy { return move cmds }
@@ -501,12 +564,24 @@ priv fn update(mut s: Desk, move msg: Action, move cmds: ui.Cmds<Action>) -> ui.
                 cmds.after(std.time.millis(30), .Execute(tests))
             }
         }
+        .Launch => { if !s.busy && !s.run.active && save_source(mut s) { launch(mut s,mut cmds) } }
+        .Follow(rev) => { follow(mut s,mut cmds,rev); return move cmds }
+        .Halt => {
+            if s.run.active {
+                PreviewHost.run_stop()
+                s.run.active = false
+                s.run.note = "You stopped this run."
+                s.status = "Stopped"
+            }
+        }
         .Execute(tests) => {
             execute(mut s, tests) catch { std.sys.IoError { .. } => { s.status = "Error"; s.output = "Could not finish. Check blood on PATH and write access." } }
             s.busy = false
             if tests && s.success { let seed = s.spill.generation+s.idx; spill_start(mut s.spill,seed,mut cmds) }
         }
     }
+    // Whatever wrote to the pane has replaced the run.
+    if s.run.active && !s.output.is_empty() { PreviewHost.run_stop(); s.run.active = false }
     let current = source(s)
     if !s.client.uri.is_empty() && file_uri(current_file(s)) != s.client.uri {
         s.client = connect(s.items[s.idx].path,current_file(s),current)
@@ -522,6 +597,7 @@ priv fn update(mut s: Desk, move msg: Action, move cmds: ui.Cmds<Action>) -> ui.
         cmds.after(std.time.millis(220),.Poll(s.tick))
     }
     if current != s.syntax.text {
+        if !traveling { remember(mut s.history,s.syntax.text,burst,row,time) }
         if !s.preview.example && !s.player.demo.frames.is_empty() {
             s.preview.enabled = true
             if s.player.visible { queue_preview(mut s,mut cmds,450) }
@@ -530,7 +606,7 @@ priv fn update(mut s: Desk, move msg: Action, move cmds: ui.Cmds<Action>) -> ui.
         if s.compare { s.pairs = align_changes(current,s.answer.syntax.text) }
     }
     if typing is .Some(i) && !s.tests && !s.compare { s.hints = suggest(s.lines,s.syntax,s.index,i,asked) }
-    if !s.busy && current != s.saved && s.status != "Conflict" {
+    if !s.busy && !s.run.active && current != s.saved && s.status != "Conflict" {
         s.status = "Unsaved edits"
         s.success = false
     }
@@ -544,7 +620,10 @@ priv fn desktop_update(mut s: Desk, move msg: Action, move cmds: ui.Cmds<Action>
     let drawn = (s.spill.generation,s.spill.frame)
     let live = s.preview.enabled
     let day = advent_day(s.items[s.idx].relative)
+    if msg is .PasteCode(_) { s.pasted = ui.engine.host_clipboard_read(s.host) ?? "" }
     let next = update(mut s,move msg,move cmds)
+    if s.clip is .Some(text) { let _ = ui.engine.host_clipboard_write(s.host,text) }
+    s.clip = .None
     if live && !s.preview.enabled { PreviewHost.stop() }
     if spilling(s.spill) && drawn != (s.spill.generation,s.spill.frame) {
         let id = ui.WindowHost.image(s.host,s.spill_image.raw.to_u64(),spill_pixels(s.spill.frame,s.spill.seed),SPILL_W*2,SPILL_H*2)
@@ -618,6 +697,7 @@ priv fn desktop(mut window: ui.Window, mut size: ui.Size, mut state: Desk, demo:
     state.client = connect(state.items[idx].path,current_file(state),state.saved)
     defer LanguageServer.stop()
     defer PreviewHost.stop()
+    defer PreviewHost.run_stop()
     scene.later.push(ui.engine.Later<Action> { due_ns: 0, msg: .Poll(0) })
     if demo { scene.later.push(ui.engine.Later<Action> { due_ns: 0, msg: .Source(true) }) }
     run_desk(mut window,mut scene,mut state)

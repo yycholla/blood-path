@@ -61,7 +61,7 @@ priv fn align_changes(left: str, right: str) -> Vec<Pair> {
     move rows
 }
 
-priv fn reference_line(mut v: ui.View<Action>, doc: Reference, index: u64, changed: bool, width: f32) {
+priv fn reference_line(mut v: ui.View<Action>, doc: Reference, index: u64, changed: bool, width: f32, picked: Picked) {
     let green = ui.Color.srgb(128,214,162,1.0)
     let bg = if changed { ui.Color.srgb(12,36,25,1.0) } else { paper() }
     v.row("ref",ui.Box { w: .Fill, align: .Center, style: v.style(ui.Style { bg: .Some(bg) }) }) { mut v =>
@@ -71,10 +71,10 @@ priv fn reference_line(mut v: ui.View<Action>, doc: Reference, index: u64, chang
             v.text_box("no",label,.Fixed(32.0),.Hug,ink(mut v,12.0,if changed { green } else { grey(144) }))
             if v.measure_text(line,ui.Font.sized(15.0,ui.FACE_USER)) < width {
                 v.stack("code",ui.Box { w: .Fill, h: .Fixed(26.0) }) { mut v =>
-                    paint_tokens(mut v,line,doc.syntax,doc.offsets[index])
+                    paint_tokens(mut v,line,doc.syntax,doc.offsets[index],"tokens",picked)
                 }
             } else {
-                v.text_box("wrap",line,.Fill,.Hug,ink(mut v,14.0,grey(230)))
+                passage(mut v,picked,"wrap",line,width-14.0,ui.Font.sized(14.0,ui.FACE_USER),grey(230))
             }
         } else { v.rect("blank",ui.Box { h: .Fixed(26.0) }) }
     }

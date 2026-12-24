@@ -136,6 +136,7 @@ priv fn local_names(syntax: Syntax, typed: str, skip: u64) -> Vec<Suggestion> {
     let out: Vec<Suggestion> = []
     for word in found { out.push(Suggestion { label: word.clone(), detail: "in this file" }) }
     if begins("std",typed) { out.push(Suggestion { label: "std", detail: "" }) }
+    if begins("dbg",typed) { out.push(Suggestion { label: "dbg", detail: "prints a value when you Run" }) }
     for word in TYPES.split(" ") { if begins(word,typed) { out.push(Suggestion { label: word.clone(), detail: "type" }) } }
     for word in WORDS.split(" ") { if begins(word,typed) { out.push(Suggestion { label: word.clone(), detail: "keyword" }) } }
     out

@@ -5,6 +5,9 @@ priv extern service PreviewHost {
     fn start(source: [u8], driver: [u8]) -> i32 = "tutor_preview_start"
     fn poll(mut bytes: [u8]) -> i32 = "tutor_preview_poll"
     fn stop() = "tutor_preview_stop"
+    fn run_start(source: [u8], driver: [u8]) -> i32 = "tutor_preview_run_start"
+    fn run_read(mut bytes: [u8]) -> i32 = "tutor_preview_run_read"
+    fn run_stop() = "tutor_preview_run_stop"
 }
 
 priv struct Preview {
@@ -202,12 +205,12 @@ priv fn poll_preview(mut s: Desk, mut cmds: ui.Cmds<Action>, rev: u64, polling: 
             }
             if n < 0 {
                 s.preview.error = if n == -2 { "Preview stopped after 8 seconds." } else if n == -3 { "Preview output exceeded 32 KiB." }
-                    else if n < -4 { diagnostic.clone() }
+                    else if n < -4 { split_prints(diagnostic).1 }
                     else { "Preview process stopped without a result." }
                 return
             }
             let raw = std.text.from_utf8_slice(bytes.view_of()[0..n.to_u64()]) ?? ""
-            let values = std.json.decode<Vec<str>>(raw) ?? []
+            let values = std.json.decode<Vec<str>>(raw[last_line(raw)..raw.len()]) ?? []
             if !apply_observations(path,mut s.player.demo,s.preview.names,values) { s.preview.error = "Unexpected preview output. Check the exercise signature."; return }
             s.preview.message = ""
             s.player.generation += 1

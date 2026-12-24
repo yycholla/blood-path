@@ -1,0 +1,119 @@
+namespace tutor
+
+priv fn feed(mut log: RunLog, text: str) { take_output(mut log,std.bytes.of_str(text),false) }
+
+test "prints land under their call, across pieces, and a trap names its line" {
+    let log = RunLog { path: "basics/seconds", calls: [RunCase { call: "seconds(1)" },RunCase { call: "seconds(2)" }] }
+    feed(mut log,"warning: something\n@@bloodpath case 0\nexercise.blood:4: a = 1\nsecond li")
+    assert log.cases.len() == 1 && log.cases[0].count == 1
+    feed(mut log,"ne\n@@bloodpath result [\"60\"]\n@@bloodpath case 1\n")
+    feed(mut log,"exercise.blood:4: at 3: 4\nblood trap: bounds_check in lab:lab.solve at exercise.blood:6: index 7 out of bounds for len 2\nbacktrace:\n  #0 main\n")
+    assert log.early == "warning: something\n"
+    let a = log.cases[0]
+    assert a.first[0].line == 4 && a.first[0].text == "a = 1"
+    assert a.first[1].line == 0 && a.first[1].text == "second line"
+    assert a.result == .Some("60")
+    let b = log.cases[1]
+    assert b.first[0].text == "at 3: 4" && b.result is .None && b.count == 2
+    assert b.first[1].fault && b.first[1].line == 6 && b.first[1].text == "index 7 out of bounds for len 2"
+    assert log.fault == 6
+}
+
+test "a long log keeps its start and end" {
+    let log = RunLog { calls: [RunCase { call: "solve()" }] }
+    feed(mut log,"@@bloodpath case 0\n")
+    for i in 0..1000 { feed(mut log,"exercise.blood:2: $i\n") }
+    let c = log.cases[0]
+    assert c.count == 1000 && c.first.len() == FIRST_PRINTS && c.last.len() == LAST_PRINTS
+    assert c.first[0].text == "0" && c.last[LAST_PRINTS-1].text == "999"
+}
+
+test "a failed test shows its message first, then the prints" {
+    let shown = failure_text("lab.count",Observation { stop: "Fault", detail: "exercise.blood:3: n = 2\nblood failure: assert failed in lab.count (exercise_tests.blood:2)\n  left: 2" })
+    assert shown.starts_with("× count  ·  exercise_tests.blood:2\nleft: 2")
+    assert shown.ends_with("Printed before it stopped\n  line 3   n = 2")
+}
+
+test "a dollar sign in a puzzle input survives the driver" {
+    assert literal("a$$b") == "\"a$$$$b\""
+}
+
+priv fn await_run(mut s: Desk, turns: u64) needs { std.sys.Host, Grammar, LanguageServer, PreviewHost } fails { std.sys.IoError } {
+    let delay = std.sys.command("sleep")
+    delay.args = ["0.03"]
+    for _ in 0..turns {
+        if !s.run.active { break }
+        let _ = std.sys.Process.run_status(delay)?
+        let _ = update(mut s,.Follow(s.run.revision),ui.Cmds.new<Action>())
+    }
+}
+
+test "Run shows prints and returns, reports errors and can be stopped" {
+    provide { std.sys.Host, Grammar, LanguageServer, PreviewHost } {
+        let tmp = std.r#test.TempDir.new()?
+        defer tmp.close_quiet()
+        defer PreviewHost.run_stop()
+        defer PreviewHost.stop()
+        let s = reset_fixture(tmp.path())?
+        // The fixture borrows a real lesson's inputs.
+        s.items[0].relative = "modules/start/value"
+        let w = ui.Scene.open<Action>(512,1360.0,860.0)
+        let sh = ui.FakeShell {}
+        let right = ui.key("desk").child("body").child("work").child("right")
+        let trace = right.child("bar").child("tools").child("trace")
+        s.lines = fields(STARTER.replace("    0","    let n: u64 = 3\n    dbg(\"n = $$n\")\n    n"))
+        let _ = w.step_with(s,mut sh,ui.OutlineText {},draw)
+        w.input_with(mut s,.Activate { id: trace },draw,update)
+        assert s.run.active && s.output.is_empty()
+        await_run(mut s,300)?
+        assert s.status == "Finished"
+        assert s.run.cases[0].call == "sensors()" && s.run.cases[0].result == .Some("3")
+        assert s.run.cases[0].first[0].line == 6 && s.run.cases[0].first[0].text == "n = 3"
+        w.invalidate()
+        let _ = w.step_with(s,mut sh,ui.OutlineText {},draw)
+        let print = right.child("terminal").child("log").child("case0").child("first0").child("line")
+        assert w.rect_of(print) is .Some(_)
+        w.input_with(mut s,.Activate { id: print },draw,update)
+        assert s.output.is_empty()
+
+        s.lines = fields(STARTER.replace("    0","    missing"))
+        let _ = update(mut s,.Launch,ui.Cmds.new<Action>())
+        await_run(mut s,300)?
+        assert s.status == "Needs work" && s.output.contains("missing") && !s.output.contains("Run could not call")
+
+        s.lines = fields(STARTER.replace("    0","    let n: u64 = 1\n    while n > 0 { dbg(n); n = n%7+1 }\n    n"))
+        let _ = update(mut s,.Launch,ui.Cmds.new<Action>())
+        for _ in 0..40 { if s.run.cases.len() == 1 && s.run.cases[0].count > 100 { break }; await_run(mut s,5)? }
+        assert s.run.active && s.run.cases[0].count > 100
+        w.invalidate()
+        let _ = w.step_with(s,mut sh,ui.OutlineText {},draw)
+        w.input_with(mut s,.Activate { id: trace },draw,update)
+        assert !s.run.active && s.status == "Stopped"
+        // Anything else that writes to the pane also ends a run.
+        let _ = update(mut s,.Launch,ui.Cmds.new<Action>())
+        let _ = update(mut s,.Run(true),ui.Cmds.new<Action>())
+        assert !s.run.active && !s.output.is_empty()
+        w.close()
+    }
+}
+
+test "the live demo still reads its result when the code prints" {
+    provide { std.sys.Host, PreviewHost } {
+        defer PreviewHost.stop()
+        let d = preview_cases("start/value",false)
+        let driver = preview_driver("start/value",false,mut d)
+        let code = "namespace lab\npub fn sensors() -> u64 {\n    for i in 0..6000 { dbg(\"step $$i\") }\n    3\n}\n"
+        assert PreviewHost.start(std.bytes.of_str(code),std.bytes.of_str(driver)) != 0
+        let delay = std.sys.command("sleep")
+        delay.args = ["0.04"]
+        let bytes = Vec.filled<u8>(32768,0)
+        let n = for _ in 0..205 {
+            let _ = std.sys.Process.run_status(delay)?
+            let result = PreviewHost.poll(mut bytes.items.slice_mut(0,32768))
+            if result != 0 { break result }
+        } else { 0 }
+        assert n > 0
+        let raw = std.text.from_utf8_slice(bytes.view_of()[0..n.to_u64()]) ?? ""
+        assert raw[last_line(raw)..raw.len()] == "[\"3\"]"
+    }
+}

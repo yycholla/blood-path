@@ -1,0 +1,270 @@
+namespace tutor
+
+// Run calls the exercise with the lesson's inputs and shows, for each call,
+// what the code printed with dbg and what it returned. The program reports
+// every call on stderr, where dbg writes too, so everything arrives in order.
+
+priv const TRACE_MARK: str = "@@bloodpath "
+priv const TRACE_RESULT: str = "provide { std.sys.Host } { std.sys.Stdio.eprintln(\"@@bloodpath result $${std.json.encode(out)}\") }\nout.clear()\n"
+
+priv fn trace_case(i: u64) -> str {
+    "provide { std.sys.Host } { std.sys.Stdio.eprintln(\"@@bloodpath case $i\") }\n"
+}
+
+// Keep the start and the end of a long log. A loop can print millions of lines.
+priv const FIRST_PRINTS: u64 = 40
+priv const LAST_PRINTS: u64 = 12
+priv const PRINT_WIDTH: u64 = 400
+
+// Line zero continues the entry above it.
+priv struct Printed { priv line: u64 = 0, priv text: str = "", priv fault: bool = false }
+
+priv struct RunCase {
+    priv call: str
+    priv expected: str = ""
+    priv first: Vec<Printed> = []
+    priv last: Vec<Printed> = []
+    priv count: u64 = 0
+    priv result: Option<str> = .None
+}
+
+priv struct RunLog {
+    priv active: bool = false
+    priv revision: u64 = 0
+    priv path: str = ""
+    // Every call the program may make. Only those it reached are shown.
+    priv calls: Vec<RunCase> = []
+    priv cases: Vec<RunCase> = []
+    priv pending: std.bytes.Bytes = std.bytes.Bytes.new()
+    // Compiler output from before the first call.
+    priv early: str = ""
+    priv note: str = ""
+    priv fault: u64 = 0
+    priv ended: bool = false
+}
+
+priv fn last_line(text: str) -> u64 {
+    let at: u64 = 0
+    for i in 0..text.len() { if text.byte(i) == 10 { at = i+1 } }
+    at
+}
+
+// dbg starts each entry with exercise.blood:7: and a space.
+priv fn printed(line: str) -> Printed {
+    let rest = std.text.strip_prefix(line,"exercise.blood:") ?? return Printed { text: line.clone() }
+    let colon = rest.find(": ") ?? return Printed { text: line.clone() }
+    let number = std.num.parse_u64(rest[0..colon]) ?? return Printed { text: line.clone() }
+    Printed { line: number, text: rest[colon+2..rest.len()].clone() }
+}
+
+priv fn after(line: str, prefix: str) -> Option<str> {
+    if line.starts_with(prefix) { .Some(line[prefix.len()..line.len()].clone()) } else { .None }
+}
+
+priv fn stops(line: str) -> bool { line.starts_with("blood trap: ") || line.starts_with("blood failure: ") }
+
+// Blood names the kind of trap, the function and the place before the reason.
+priv fn stopped(line: str) -> Printed {
+    let mark = "exercise.blood:"
+    let at = line.find(mark) ?? 0
+    let place = printed(line[at..line.len()].clone())
+    if place.line > 0 { return Printed { fault: true, ..place } }
+    Printed { text: (std.text.strip_prefix(line,"blood ") ?? line).clone(), fault: true }
+}
+
+// Separate what the code printed from the failure that ended it.
+priv fn split_prints(text: str) -> (Vec<Printed>,str) {
+    let out: Vec<Printed> = []
+    let at: u64 = 0
+    for line in text.split("\n") {
+        if stops(line) { return (move out,text[at..text.len()].clone()) }
+        out.push(printed(line))
+        at += line.len()+1
+    }
+    (Vec.new<Printed>(),text.clone())
+}
+
+priv fn printed_text(items: Vec<Printed>) -> str {
+    if items.is_empty() { return "" }
+    let out = "\nPrinted before it stopped"
+    let skip = if items.len() > 20 { items.len()-20 } else { 0 }
+    if skip > 0 { out.push("\n  … $skip earlier lines") }
+    for i in skip..items.len() {
+        let item = items[i]
+        out.push(if item.line > 0 { "\n  line ${item.line}   ${item.text}" } else { "\n           ${item.text}" })
+    }
+    move out
+}
+
+priv fn keep_print(mut c: RunCase, move item: Printed) {
+    if item.text.len() > PRINT_WIDTH {
+        let cut = item.text.floor_char_boundary(PRINT_WIDTH)
+        item.text = "${item.text[0..cut]}… (${item.text.len()} bytes)"
+    }
+    c.count += 1
+    if c.first.len() < FIRST_PRINTS { c.first.push(move item); return }
+    if c.last.len() == LAST_PRINTS { let _ = c.last.remove(0) ?? Printed {} }
+    c.last.push(move item)
+}
+
+priv fn run_result(id: str, values: Vec<str>) -> str {
+    if values.is_empty() { return "" }
+    let v = values[0]
+    if values.len() > 1 {
+        return if id == "fieldwork/aggregate" { "count $v, total ${values[1]}" } else { "$v, added ${values[1]}" }
+    }
+    if id == "collections/first" || id == "collections/position" { return if v == "null" { ".None" } else { ".Some($v)" } }
+    if v.is_empty() { "\"\"" } else { v.clone() }
+}
+
+priv fn take_line(mut log: RunLog, line: str) {
+    if log.ended { return }
+    if after(line,TRACE_MARK) is .Some(event) {
+        if after(event,"case ") is .Some(n) {
+            let i = std.num.parse_u64(n) ?? return
+            if i < log.calls.len() { let next = log.calls[i].clone(); log.cases.push(move next) }
+        } else if after(event,"result ") is .Some(data) {
+            let n = log.cases.len()
+            let value = run_result(log.path,std.json.decode<Vec<str>>(data) ?? [])
+            if n > 0 { log.cases[n-1].result = .Some(move value) }
+        }
+        return
+    }
+    let n = log.cases.len()
+    if n == 0 { log.early.push("$line\n"); return }
+    if stops(line) {
+        // Only the backtrace follows.
+        log.ended = true
+        let item = stopped(line)
+        log.fault = item.line
+        keep_print(mut log.cases[n-1],move item)
+        return
+    }
+    keep_print(mut log.cases[n-1],printed(line))
+}
+
+// Bytes arrive in pieces. Hold back an unfinished line.
+priv fn take_output(mut log: RunLog, bytes: [u8], done: bool) {
+    let start: u64 = 0
+    for i in 0..bytes.len() {
+        if bytes[i] != 10 { continue }
+        log.pending.push_bytes(bytes[start..i])
+        let line = std.text.from_utf8_slice(log.pending.view_of()) ?? "(text that is not UTF-8)"
+        log.pending.clear()
+        take_line(mut log,line)
+        start = i+1
+    }
+    log.pending.push_bytes(bytes[start..bytes.len()])
+    if done && !log.pending.is_empty() {
+        let line = std.text.from_utf8_slice(log.pending.view_of()) ?? ""
+        log.pending.clear()
+        take_line(mut log,line)
+    }
+}
+
+priv fn trace_program(path: str, alt: bool, mut d: Demo) -> str {
+    build_driver(path,alt,mut d,false,true)
+}
+
+priv fn launch(mut s: Desk, mut cmds: ui.Cmds<Action>) needs { std.sys.Fs, PreviewHost } {
+    let item = s.items[s.idx]
+    let advent = advent_day(item.relative) > 0
+    let d = if advent { winter_demo(item.path) } else { preview_cases(item.relative,s.player.alternate) }
+    let input = std.path.normalize("${item.path}/../input.txt")
+    let driver = if advent { winter_trace(mut d,if std.sys.Fs.exists(input) ?? false { input } else { "" }) }
+        else { trace_program(item.relative,s.player.alternate,mut d) }
+    if d.frames.is_empty() { s.output = "This lesson has no sample inputs to run. Use Run tests."; return }
+    let calls: Vec<RunCase> = []
+    for f in d.frames { calls.push(RunCase { call: f.code.clone(), expected: if advent { f.expected.clone() } else { "" } }) }
+    s.run = RunLog { active: true, revision: s.run.revision+1, path: item.relative.replace("modules/",""), calls: move calls }
+    s.output = ""
+    s.output_closed = false
+    s.success = false
+    s.client.note = ""
+    s.status = "Running"
+    if PreviewHost.run_start(std.bytes.of_str(source(s)),std.bytes.of_str(driver)) == 0 {
+        s.run.active = false
+        s.status = "Error"
+        s.output = "Could not start blood run. Check PATH and temporary storage."
+        return
+    }
+    cmds.after(std.time.millis(30),.Follow(s.run.revision))
+}
+
+priv fn follow(mut s: Desk, mut cmds: ui.Cmds<Action>, rev: u64) needs { PreviewHost } {
+    if !s.run.active || rev != s.run.revision { return }
+    let bytes = Vec.filled<u8>(65536,0)
+    let n: i32 = 0
+    // A few pieces per frame keep up with a chatty loop without holding the window.
+    for _ in 0..8 {
+        n = PreviewHost.run_read(mut bytes.items.slice_mut(0,65536))
+        if n <= 0 { break }
+        take_output(mut s.run,bytes.view_of()[0..n.to_u64()],false)
+    }
+    if n >= 0 { cmds.after(std.time.millis(30),.Follow(rev)); return }
+    let none: Vec<u8> = []
+    take_output(mut s.run,none.view_of(),true)
+    s.run.active = false
+    finish_run(mut s,n)
+}
+
+priv fn finish_run(mut s: Desk, code: i32) {
+    if s.run.cases.is_empty() {
+        s.status = if code == -3 { "Time limit" } else { "Needs work" }
+        let text = s.run.early.trim()
+        s.output = if text.is_empty() { "Your code did not start. Use Check for details." }
+            else if text.contains("preview.blood:") { "Run could not call your function. Keep the name, inputs and return type the lesson started with.\n\n$text" }
+            else { terminal_text(text) }
+        return
+    }
+    if code == -3 {
+        s.status = "Time limit"
+        s.run.note = "Stopped after 30 seconds. Look for a loop that never ends."
+        return
+    }
+    if code != -1 {
+        s.status = if s.run.fault > 0 { "Stopped at line ${s.run.fault}" } else { "Stopped early" }
+        return
+    }
+    s.status = "Finished"
+    let prints: u64 = 0
+    for c in s.run.cases { prints += c.count }
+    if prints == 0 { s.run.note = "Nothing printed. Add a line such as dbg(\"total = $$total\") to see a value here." }
+}
+
+priv fn print_row(mut v: ui.View<Action>, picked: Picked, key: str, item: Printed, width: f32) {
+    v.row(key,ui.Box { gap: 10.0 }) { mut v =>
+        let tone = if item.fault { accent() } else { grey(130) }
+        v.row("line",ui.Box { w: .Fixed(74.0), style: v.style(ui.Style { hover_bg: if item.line > 0 { .Some(grey(32)) } else { .None } }) }) { mut v =>
+            if item.line > 0 { v.text("number","line ${item.line}",ink(mut v,13.0,tone)) }
+        }
+        if item.line > 0 { v.on_click(.Jump(item.line-1,0)) }
+        passage(mut v,picked,"value",item.text,width-84.0,ui.Font.sized(14.0,ui.FACE_USER),if item.fault { accent() } else { grey(232) })
+    }
+}
+
+priv fn run_view(s: Desk, width: f32, mut v: ui.View<Action>) {
+    let quiet = ink(mut v,13.0,grey(150))
+    if s.run.cases.is_empty() { v.text("wait",if s.run.active { "Compiling your code…" } else { s.run.note },quiet); return }
+    let font = ui.Font.sized(14.0,ui.FACE_USER)
+    for i in 0..s.run.cases.len() {
+        let c = s.run.cases[i]
+        v.col("case$i",ui.Box { gap: 3.0, pad: ui.Insets { bottom: 10.0 } }) { mut v =>
+            passage(mut v,s.picked,"call",c.call,width,font,grey(160))
+            for j in 0..c.first.len() { print_row(mut v,s.picked,"first$j",c.first[j],width) }
+            let shown = c.first.len()+c.last.len()
+            if c.count > shown { v.text("gap","… ${c.count-shown} more lines …",quiet) }
+            for j in 0..c.last.len() { print_row(mut v,s.picked,"last$j",c.last[j],width) }
+            if c.result is .Some(value) {
+                v.row("result",ui.Box { gap: 10.0 }) { mut v =>
+                    v.text_box("label","returned",.Fixed(74.0),.Hug,ink(mut v,13.0,grey(130)))
+                    let known = !c.expected.is_empty()
+                    let right = known && value == c.expected
+                    let tone = if right { ui.Color.srgb(116,220,163,1.0) } else if known { accent() } else { grey(245) }
+                    passage(mut v,s.picked,"value",if known && !right { "$value   expected ${c.expected}" } else { value },width-84.0,font,tone)
+                }
+            } else if s.run.active { v.text("busy","still running…",quiet) }
+        }
+    }
+    if !s.run.note.is_empty() { v.text_box("note",s.run.note,.Fill,.Hug,quiet) }
+}

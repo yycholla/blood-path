@@ -88,7 +88,6 @@ priv fn guide(s: Desk, width: f32, mut v: ui.View<Action>) {
     let muted = ink(mut v,13.0,grey(159))
     let body = ink(mut v,15.0,grey(201))
     let red = ink(mut v,14.0,accent())
-    let title = heading(mut v,21.0)
     let compact = width < 430.0
     let inset = if compact { 16.0 } else { std.num.min(36.0,gutter(v.width())) }
     let unlocked = passed(s.progress,item.relative)
@@ -103,7 +102,7 @@ priv fn guide(s: Desk, width: f32, mut v: ui.View<Action>) {
                 action(mut v,s.print,"read",if advent_day(item.relative) > 0 { "Full puzzle ↗" } else { "Full article ↗" },false,.Reading(true))
             }
         }
-        v.text_box("title",std.text.upper(item.spec.title),.Fill,.Hug,title)
+        passage(mut v,s.picked,"title",std.text.upper(item.spec.title),width-inset*2.0,ui.Font.sized(21.0,ui.FACE_USER+1),grey(239))
         let gap: f32 = if compact { 7.0 } else { 14.0 }
         let size: f32 = if compact { 12.0 } else { 13.0 }
         v.col("strip",ui.Box { gap: 6.0 }) { mut v =>
@@ -234,6 +233,7 @@ priv fn editor(s: Desk, pane: f32, mut v: ui.View<Action>) {
                     action(mut v,s.print,"reload","Reload",false,.Reload)
                     action(mut v,s.print,"save","Save",false,.Save)
                     action(mut v,s.print,"check","Check",false,.Run(false))
+                    if s.run.active { action(mut v,s.print,"trace","Stop",true,.Halt) } else { action(mut v,s.print,"trace","Run",false,.Launch) }
                     action(mut v,s.print,"run","Run tests",!done || dirty,.Run(true))
                 }
             }
@@ -249,7 +249,7 @@ priv fn editor(s: Desk, pane: f32, mut v: ui.View<Action>) {
         }
         // At the smallest window the bar borrows from the code, never the panels.
         let room = std.num.max(std.num.min(v.height()-314.0,202.0),v.height()-314.0-bar)
-        let preferred = s.output_height ?? std.num.clamp((v.height()-700.0)*0.35+95.0,88.0,260.0)
+        let preferred = s.output_height ?? (if s.output.is_empty() { std.num.clamp(v.height()*0.36,200.0,420.0) } else { std.num.clamp((v.height()-700.0)*0.35+95.0,88.0,260.0) })
         let terminal = if s.output_closed { 38.0 } else { std.num.clamp(preferred,82.0,room-if s.player.visible { 118.0 } else { 38.0 }) }
         let height = std.num.clamp(s.demo_height ?? (if v.height() < 1300.0 { 448.0-bar } else { 448.0 }),118.0,std.num.max(118.0,room-terminal))
         let demo = if s.player.demo.frames.is_empty() { 0.0 } else if s.player.visible { height } else { 38.0 }
@@ -258,7 +258,7 @@ priv fn editor(s: Desk, pane: f32, mut v: ui.View<Action>) {
         if s.tests {
             v.scroll("tests${s.idx}",ui.Box { h: .Fill, pad: ui.Insets.xy(13.0,18.0), style: v.style(ui.Style { bg: .Some(paper()) }) }) { mut v =>
                 for j in 0..s.test_file.lines.len() {
-                    v.row("test$j",ui.Box {}) { mut v => reference_line(mut v,s.test_file,j,false,available) }
+                    v.row("test$j",ui.Box {}) { mut v => reference_line(mut v,s.test_file,j,false,available,s.picked) }
                 }
             }
         } else {
@@ -274,7 +274,7 @@ priv fn editor(s: Desk, pane: f32, mut v: ui.View<Action>) {
                             v.rect("ln",ui.Box { w: .Fixed(23.0) })
                             v.rect("empty",ui.Box { w: .Fill })
                             v.rect("divider",ui.Box { w: .Fixed(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(grey(45)) }) })
-                            reference_line(mut v,s.answer,pair.right,true,available)
+                            reference_line(mut v,s.answer,pair.right,true,available,s.picked)
                         }
                         continue
                     }
@@ -290,6 +290,7 @@ priv fn editor(s: Desk, pane: f32, mut v: ui.View<Action>) {
                                 v.style(ui.Style { bg: .Some(ui.Color.srgb(49,16,23,1.0)), color: if colored { .Some(ui.Color.srgb(0,0,0,0.0)) } else { .Some(grey(237)) }, ..base })
                             } else if colored { clear } else { code }
                             v.text_field("field","",s.lines[i],ui.FieldSpec { h: .Fixed(26.0), style: field_style }) { move change => .Edit(i, move change) }
+                            selectable(mut v,s,.Some(i))
                             // The first binding for a key wins, so an open list comes first.
                             let listing = s.hints.row == i && !s.hints.items.is_empty()
                             if listing {
@@ -299,7 +300,8 @@ priv fn editor(s: Desk, pane: f32, mut v: ui.View<Action>) {
                                 v.on_key(.Up,ui.Mods {},.Hint(false))
                                 v.on_key(.Escape,ui.Mods {},.CloseHints)
                             }
-                            v.on_key(.Space,ui.Mods { ctrl: true },.Suggest(i))
+                            code_keys(mut v,s,i)
+                            v.on_key(.Space,ui.Mods { cmd: true },.Suggest(i))
                             v.on_key(.F { n: 1 },ui.Mods {},.Inspect(i,false))
                             v.on_key(.F { n: 12 },ui.Mods {},.Inspect(i,true))
                             v.on_key(.Escape,ui.Mods {},.Dismiss)
@@ -308,11 +310,12 @@ priv fn editor(s: Desk, pane: f32, mut v: ui.View<Action>) {
                             v.on_key(.Backspace,ui.Mods {},.Rub(i))
                             if i > 0 { v.on_key(.Up,ui.Mods {},.Focus(i-1)) }
                             if i+1 < s.lines.len() { v.on_key(.Down,ui.Mods {},.Focus(i+1)) }
-                            if colored { paint_tokens(mut v,line,s.syntax,offset) }
+                            shade_code(mut v,s,i,base.font)
+                            if colored { paint_tokens(mut v,line,s.syntax,offset,"ink",Picked {}) }
                         }
                         if s.compare {
                             v.rect("divider",ui.Box { w: .Fixed(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(grey(45)) }) })
-                            reference_line(mut v,s.answer,pair.right,pair.changed,available)
+                            reference_line(mut v,s.answer,pair.right,pair.changed,available,s.picked)
                         }
                     }
                     offset += line.len()+1
@@ -325,7 +328,7 @@ priv fn editor(s: Desk, pane: f32, mut v: ui.View<Action>) {
             demo_view(s,pane,height-38.0,mut v)
         }
         v.row("keys",ui.Box { pad: ui.Insets.xy(14.0,8.0), style: v.style(ui.Style { bg: .Some(paper()) }) }) { mut v =>
-            v.text("keys",if s.tests { "READ ONLY   ·   Exercise tests" } else if pane < 590.0 { "F1  info    F12  definition" } else { "Ctrl S  save    Ctrl Enter  run    Tab  complete    F1  info    F12  definition" },muted)
+            v.text("keys",if s.tests { "READ ONLY   ·   Exercise tests" } else if pane < 590.0 { "F1  info    F12  definition" } else if pane < 760.0 { "Ctrl R  run    Ctrl Enter  test    Tab  complete    F1  info" } else { "Ctrl S  save    Ctrl R  run    Ctrl Enter  test    Tab  complete    F1  info    F12  definition" },muted)
             v.space()
             let count = s.client.problems.len()
             let status = if count > 0 { "LSP · $count" } else if s.client.ready { "LSP" } else if s.client.uri.is_empty() { "Offline" } else { "LSP…" }
@@ -337,25 +340,25 @@ priv fn editor(s: Desk, pane: f32, mut v: ui.View<Action>) {
                 v.text("title",if s.output_closed { "+ OUTPUT" } else { "- OUTPUT" },heading(mut v,18.0))
                 v.on_click(.ToggleOutput)
                 v.space()
-                v.text("status",s.status,ink(mut v,13.0,if s.success { ui.Color.srgb(116,220,163,1.0) } else if s.status == "Ready" { grey(160) } else { accent() }))
+                v.text("status",s.status,ink(mut v,13.0,if s.success { ui.Color.srgb(116,220,163,1.0) } else if s.status == "Ready" || s.status == "Finished" { grey(160) } else { accent() }))
             }
             if !s.output_closed { v.scroll("log",ui.Box { h: .Fill, gap: 4.0 }) { mut v =>
                 if !s.client.note.is_empty() {
-                    v.text_box("note",s.client.note,.Fill,.Hug,ink(mut v,14.0,grey(239)))
-                    v.on_click(.Dismiss)
+                    let note = s.client.note.lines()
+                    v.col("note",ui.Box { w: .Fill }) { mut v => for i in 0..note.len() { passage(mut v,s.picked,"note$i",note[i],pane-36.0,ui.Font.sized(14.0,ui.FACE_USER),grey(239)) } }
                 }
                 for j in 0..s.client.problems.len() {
                     let problem = s.client.problems[j]
                     let p = problem.range.start
                     v.row("problem$j",ui.Box { gap: 10.0, pad: ui.Insets.xy(0.0,4.0), style: v.style(ui.Style { hover_bg: .Some(grey(26)) }) }) { mut v =>
                         v.text("pos","${p.line+1}:${p.character+1}",ink(mut v,13.0,accent()))
-                        v.text_box("message",problem.message,.Fill,.Hug,ink(mut v,13.0,grey(224)))
+                        passage(mut v,s.picked,"message",problem.message.replace("\n"," "),pane-110.0,ui.Font.sized(13.0,ui.FACE_USER),grey(224))
                     }
-                    v.on_click(.Jump(p.line,p.character))
                 }
+                if s.output.is_empty() { run_view(s,pane-36.0,mut v) }
                 let log = s.output.lines()
                 for i in 0..log.len() {
-                    v.text_box("line$i", log[i], .Fill, .Hug, ink(mut v,14.0,grey(200)))
+                    passage(mut v,s.picked,"line$i",std.text.trim_end(log[i]),pane-36.0,ui.Font.sized(14.0,ui.FACE_USER),grey(200))
                 }
             } }
         }
@@ -368,8 +371,13 @@ priv fn draw(s: Desk, mut v: ui.View<Action>) {
     let edge = v.style(ui.Style { bg: .Some(paper()) })
     v.col("desk",ui.Box { h: .Fill, gap: 1.0, style: edge }) { mut v =>
         if s.menu { v.key(.Escape,ui.Mods {},.Modules) }
-        v.key(.Char { ch: 's' },ui.Mods { ctrl: true },.Save)
-        if !s.reading && !s.home { v.key(.Enter,ui.Mods { ctrl: true },.Run(true)) }
+        v.key(.Char { ch: 's' },ui.Mods { cmd: true },.Save)
+        if !s.picked.text.is_empty() { v.key(.Char { ch: 'c' },ui.Mods { cmd: true },.Copy) }
+        if !s.picked.root.is_none() { v.key(.Char { ch: 'a' },ui.Mods { cmd: true },.PickAll) }
+        if !s.reading && !s.home {
+            v.key(.Enter,ui.Mods { cmd: true },.Run(true))
+            v.key(.Char { ch: 'r' },ui.Mods { cmd: true },.Launch)
+        }
         v.row("header",ui.Box { pad: ui.Insets.xy(gutter(v.width()),18.0), gap: 14.0, align: .Center, style: v.style(ui.Style { bg: .Some(paper()) }) }) { mut v =>
             let lifted = !s.home && v.hover_within(ui.key("desk").child("header").child("brand"))
             v.row("brand",ui.Box { w: .Hug, align: .Center, gap: 8.0 }) { mut v =>
@@ -397,6 +405,7 @@ priv fn draw(s: Desk, mut v: ui.View<Action>) {
                 if !s.reading { spill_view(s,work_split(s,v.width())+DIVIDER,mut v) }
                 if s.menu { module_menu(s,mut v) } else { lesson_tooltip(s,mut v) }
             }
+            if !s.menu { selectable(mut v,s,.None) }
         }
     }
 }

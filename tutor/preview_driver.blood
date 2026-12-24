@@ -138,6 +138,11 @@ priv fn preview_driver(path: str, alt: bool, mut d: Demo) -> str {
 }
 
 priv fn make_driver(path: str, alt: bool, mut d: Demo, observe: bool) -> str {
+    build_driver(path,alt,mut d,observe,false)
+}
+
+// A trace reports each call as it happens, so prints land beside their call.
+priv fn build_driver(path: str, alt: bool, mut d: Demo, observe: bool, trace: bool) -> str {
     let id = path.replace("modules/","")
     let body = "namespace lab\n\npub fn main() fails { std.sys.IoError } {\nlet out: Vec<str> = []\n"
     if id == "ownership/log" { body.push("let log: Vec<i64> = [7]\n") }
@@ -157,6 +162,9 @@ priv fn make_driver(path: str, alt: bool, mut d: Demo, observe: bool) -> str {
             let initial = if id == "patterns/state" { if alt { ".On" } else { ".Off" } } else if alt { ".Ringing" } else { ".Quiet" }
             d.frames[i].code = call.replace("state",initial)
         }
+        // The longest list already covers the shorter ones.
+        if trace && i+1 < d.frames.len() && call.contains(prefix) { continue }
+        if trace { body.push(trace_case(i)) }
         if observe {
             body.push("let local$i: Vec<str> = []\n")
             let comma = if id == "basics/names" { "" } else { ", " }
@@ -205,7 +213,9 @@ priv fn make_driver(path: str, alt: bool, mut d: Demo, observe: bool) -> str {
         if id == "fieldwork/station" { body.push("}\n") }
         if id == "fieldwork/aggregate" { body.push("out.push(std.text.show(s$i.total))\n") }
         if id == "ownership/batch" { body.push("out.push(std.text.show(added$i))\n") }
+        if trace { body.push(TRACE_RESULT) }
     }
+    if trace { body.push("}\n"); return move body }
     if observe {
         for i in 0..d.frames.len() { body.push("out.push(std.json.encode(local$i))\n") }
     }

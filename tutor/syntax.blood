@@ -32,8 +32,10 @@ priv fn token_color(kind: u8) -> ui.Color {
 
 // Keep a single editable field underneath. Each run uses the same face and
 // advance as the field so the field still owns selection and hit testing.
-priv fn paint_tokens(mut v: ui.View<Action>, line: str, syntax: Syntax, offset: u64) {
-    v.row("tokens",ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(8.0,4.0), align: .Center, style: v.style(ui.Style { blocks_input: false }) }) { mut v =>
+priv fn paint_tokens(mut v: ui.View<Action>, line: str, syntax: Syntax, offset: u64, key: str, picked: Picked) {
+    let id = v.scope_id().child(key)
+    v.row(key,ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(8.0,4.0), align: .Center, style: v.style(ui.Style { blocks_input: false }) }) { mut v =>
+        shade(mut v,picked,id,line,ui.Font.sized(15.0,ui.FACE_USER),8.0,26.0,held_color())
         let start: u64 = 0
         while start < line.len() {
             let kind = syntax.colors[offset+start]

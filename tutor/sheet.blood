@@ -49,14 +49,16 @@ priv fn spans(line: str) -> Vec<Phrase> {
     out
 }
 
-priv fn instruction(mut v: ui.View<Action>, kit: PrintKit, key: str, parts: Vec<Phrase>, body: ui.StyleId) {
+priv fn instruction(mut v: ui.View<Action>, kit: PrintKit, picked: Picked, key: str, parts: Vec<Phrase>, color: ui.Color, how: str) {
+    let font = ui.Font.sized(15.0,ui.FACE_USER)
     v.row(key,ui.Box { align: .Center }) { mut v =>
         for i in 0..parts.len() {
             let text = parts[i].text
+            let how = if i == 0 { how } else { SAY }
             match parts[i].mark {
-                .Plain => v.text("text$i",text,body)
+                .Plain => say(mut v,picked,"text$i",text,font,color,how)
                 .Code => v.row("code$i",ui.Box { w: .Hug, style: v.style(ui.Style { bg: .Some(grey(40)) }) }) { mut v =>
-                    v.text("word",text,ink(mut v,15.0,grey(248)))
+                    say(mut v,picked,"word",text,font,grey(248),how)
                 }
                 .Strong => {
                     let width = v.measure_text(text,ui.Font.sized(15.0,ui.FACE_USER))+7.0
@@ -65,7 +67,7 @@ priv fn instruction(mut v: ui.View<Action>, kit: PrintKit, key: str, parts: Vec<
                             v.rect("fill",ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(accent()) }) })
                         } else { v.image("ink",ui.Size { w: width, h: 22.0 },kit.stamp) }
                         v.row("label",ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
-                            v.text("word",text,ink(mut v,15.0,grey(5)))
+                            say(mut v,picked,"word",text,font,grey(5),how,true)
                         }
                     }
                 }
@@ -137,38 +139,46 @@ priv fn cells(text: str) -> u64 {
 
 // Rejoin Markdown soft breaks and lay prose out in OpenMono cells. Leave
 // fenced examples, lists, headings and explicit Markdown breaks intact.
-priv fn sheet_lines(text: str, columns: u64, names: Vec<str> = []) -> Vec<str> {
-    let rows: Vec<str> = []
+priv fn sheet_rows(text: str, columns: u64, names: Vec<str> = []) -> Vec<Strip> {
+    let rows: Vec<Strip> = []
+    let how = SAY
     let line = ""
     let fenced = false
     let bullet = false
     for raw in text.lines() {
         let fence = raw.starts_with("```")
         if fence || fenced || raw.trim().is_empty() || raw.starts_with("#") || raw.starts_with("    ") || raw.starts_with("* ") {
-            if !line.is_empty() { rows.push(move line); line = "" }
+            if !line.is_empty() { rows.push(Strip { text: move line, how: how.clone() }); line = ""; how = SAY }
             if fence { fenced = !fenced }
-            rows.push(raw.clone())
+            rows.push(Strip { text: raw.clone(), how: SAY })
             continue
         }
         // List items wrap under their own text.
         if raw.starts_with("- ") {
-            if !line.is_empty() { rows.push(move line); line = "" }
+            if !line.is_empty() { rows.push(Strip { text: move line, how: how.clone() }); line = ""; how = SAY }
             bullet = true
         } else if line.is_empty() { bullet = false }
         let grouped = group_words(raw,names)
         for word in grouped.split(" ") {
             if word.is_empty() { continue }
             if !line.is_empty() && cells(line)+1+cells(word) > columns {
-                rows.push(move line)
+                rows.push(Strip { text: move line, how: how.clone() })
+                how = SOFT
                 line = if bullet { " " } else { "" }
             }
             if !line.is_empty() { line.push(" ") }
             line.push(word.replace("\x1f"," "))
         }
-        if raw.ends_with("  ") { rows.push(move line); line = "" }
+        if raw.ends_with("  ") { rows.push(Strip { text: move line, how: how.clone() }); line = ""; how = SAY }
     }
-    if !line.is_empty() { rows.push(move line) }
+    if !line.is_empty() { rows.push(Strip { text: move line, how: how.clone() }) }
     move rows
+}
+
+priv fn sheet_lines(text: str, columns: u64, names: Vec<str> = []) -> Vec<str> {
+    let out: Vec<str> = []
+    for row in sheet_rows(text,columns,names) { out.push(row.text.clone()) }
+    out
 }
 
 test "sheet prose wraps across source lines while examples retain indentation" {
@@ -181,15 +191,15 @@ test "instruction highlights wrap as a phrase" {
 }
 
 // Use the editor's token colors, without editable fields or line numbers.
-priv fn article_code(mut v: ui.View<Action>, key: str, doc: Reference, width: f32) {
+priv fn article_code(mut v: ui.View<Action>, picked: Picked, key: str, doc: Reference, width: f32) {
     v.col(key,ui.Box { pad: ui.Insets.xy(3.0,6.0), style: v.style(ui.Style { bg: .Some(grey(18)) }) }) { mut v =>
         for i in 0..doc.lines.len() {
             let line = doc.lines[i]
             if v.measure_text(line,ui.Font.sized(15.0,ui.FACE_USER)) <= width {
                 v.stack("snippet$i",ui.Box { h: .Fixed(26.0) }) { mut v =>
-                    paint_tokens(mut v,line,doc.syntax,doc.offsets[i])
+                    paint_tokens(mut v,line,doc.syntax,doc.offsets[i],"tokens",picked)
                 }
-            } else { v.text_box("long$i",line,.Fill,.Hug,ink(mut v,14.0,grey(230))) }
+            } else { passage(mut v,picked,"long$i",line,width,ui.Font.sized(14.0,ui.FACE_USER),grey(230)) }
         }
     }
 }
@@ -197,26 +207,26 @@ priv fn article_code(mut v: ui.View<Action>, key: str, doc: Reference, width: f3
 // The first example belongs to the article. A task's own examples follow them.
 priv fn lesson_text(s: Desk, mut v: ui.View<Action>, text: str, width: f32, voice: Voice) {
     let task = voice is .Task
-    let body = ink(mut v,15.0,if task { grey(240) } else { grey(192) })
+    let color = if task { grey(240) } else { grey(192) }
+    let font = ui.Font.sized(15.0,ui.FACE_USER)
     let cell = std.num.max(1.0,v.measure_text("0000000000",ui.Font.sized(15.0,ui.FACE_USER))/10.0)
     let columns = std.num.min(68u64,((width-9.0)/cell).to_u64())
     if voice is .Data {
-        let quiet = ink(mut v,14.0,grey(214))
         v.col("data",ui.Box { gap: 2.0, pad: ui.Insets.xy(10.0,8.0), style: v.style(ui.Style { bg: .Some(grey(18)) }) }) { mut v =>
             let lines = text.lines()
-            for j in 0..lines.len() { v.text_box("raw$j",lines[j],.Fill,.Hug,quiet) }
+            for j in 0..lines.len() { passage(mut v,s.picked,"raw$j",lines[j],width-20.0,ui.Font.sized(14.0,ui.FACE_USER),grey(214)) }
         }
         return
     }
-    let lines = sheet_lines(text,columns,if task { function_names(s.saved) } else { [] })
+    let lines = sheet_rows(text,columns,if task { function_names(s.saved) } else { [] })
     let example = if task { s.article_blocks } else { 0u64 }
     let size: f32 = if s.reading { 20.0 } else { 17.0 }
     let inside = false
     for j in 0..lines.len() {
-        let line = lines[j]
+        let line = lines[j].text
         if line.starts_with("```") {
             if !inside && (s.reading || s.tab == 0) && example < s.examples.len() {
-                article_code(mut v,"example$example",s.examples[example],width-30.0)
+                article_code(mut v,s.picked,"example$example",s.examples[example],width-30.0)
                 example += 1
                 inside = true
             } else { inside = false }
@@ -227,15 +237,15 @@ priv fn lesson_text(s: Desk, mut v: ui.View<Action>, text: str, width: f32, voic
         if line.starts_with("## ") {
             let title = std.text.ascii_upper_str(line[3..line.len()].clone())
             v.row("section$j",ui.Box { gap: 12.0, align: .Center }) { mut v =>
-                v.text("name",title,heading(mut v,size))
+                say(mut v,s.picked,"name",title,ui.Font.sized(size,ui.FACE_USER+1),grey(239))
                 let room = width-v.measure_text(title,ui.Font.sized(size,ui.FACE_USER+1))-25.0
                 if room > 12.0 { print_wire(mut v,s.print,"wire",room,false) }
             }
             continue
         }
         let parts = spans(line)
-        if parts.len() == 1 && (parts[0].mark is .Plain) { v.text_box("p$j",line,.Fill,.Hug,body) }
-        else { instruction(mut v,s.print,"p$j",parts,body) }
+        if parts.len() == 1 && (parts[0].mark is .Plain) { say(mut v,s.picked,"p$j",line,font,color,lines[j].how) }
+        else { instruction(mut v,s.print,s.picked,"p$j",parts,color,lines[j].how) }
     }
 }
 
@@ -274,7 +284,7 @@ priv fn reader(s: Desk, mut v: ui.View<Action>) {
                 v.text("number",advent_label(item.relative) ?? "LESSON $number",ink(mut v,13.0,accent()))
                 v.text("group","/  ${item.group}  /  ${item.spec.estimated_minutes} min",ink(mut v,13.0,grey(166)))
             }
-            v.text_box("title",std.text.upper(item.spec.title),.Fill,.Hug,heading(mut v,32.0))
+            passage(mut v,s.picked,"title",std.text.upper(item.spec.title),width,ui.Font.sized(32.0,ui.FACE_USER+1),grey(239))
             v.scroll("copy${s.idx}",ui.Box { h: .Fill, gap: 9.0 }) { mut v =>
                 if advent_day(item.relative) > 0 { winter_banner(s,mut v,width) }
                 lesson_text(s,mut v,s.article,width,.Article)

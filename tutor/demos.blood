@@ -379,7 +379,7 @@ priv fn demo_view(s: Desk, pane: f32, height: f32, mut v: ui.View<Action>) {
             v.col("trace",ui.Box { w: .Fixed(width), gap: 7.0 }) { mut v =>
                 if predict {
                     v.text("predict","PREDICT THE RESULT",heading(mut v,19.0))
-                    v.text_box("choice",if variants { "Choose Bug or Fixed to trace an example. Choose My code to run your answer." } else { "Choose Example to follow a worked case. Choose My code to run your answer." },.Fill,.Hug,dim)
+                    passage(mut v,s.picked,"choice",if variants { "Choose Bug or Fixed to trace an example. Choose My code to run your answer." } else { "Choose Example to follow a worked case. Choose My code to run your answer." },width,ui.Font.sized(14.0,ui.FACE_USER),grey(180))
                     print_wire(mut v,s.print,"predictLine",size.w,false)
                     let inputs: Vec<str> = []
                     for sample in d.frames {
@@ -391,17 +391,18 @@ priv fn demo_view(s: Desk, pane: f32, height: f32, mut v: ui.View<Action>) {
                     }
                     let title = if variants || d.modes.is_empty() { "Samples" } else { d.modes[0].clone() }
                     let values = std.text.join(inputs,"    /    ")
-                    v.text("set",title,ink(mut v,15.0,accent()))
-                    v.text_box("values",values,.Fill,.Hug,plain)
+                    say(mut v,s.picked,"set",title,ui.Font.sized(15.0,ui.FACE_USER),accent())
+                    passage(mut v,s.picked,"values",values,width,ui.Font.sized(16.0,ui.FACE_USER),grey(235))
                 } else if pending {
                     if !s.preview.error.is_empty() {
                         v.text("failed","Preview unavailable",ink(mut v,16.0,accent()))
-                        v.text_box("detail",s.preview.error,.Fill,.Hug,dim)
+                        let detail = s.preview.error.lines()
+                        for i in 0..detail.len() { passage(mut v,s.picked,"detail$i",detail[i],width,ui.Font.sized(14.0,ui.FACE_USER),grey(180)) }
                     } else { v.text("working",s.preview.message,plain) }
                 } else {
-                    if !f.bindings.is_empty() { v.text_box("bindings",f.bindings,.Fill,.Hug,ink(mut v,15.0,accent())) }
-                    if height < 390.0 { demo_result(f,mut v) }
-                    if !live { v.text_box("prompt",d.prompt,.Fill,.Hug,dim) }
+                    if !f.bindings.is_empty() { passage(mut v,s.picked,"bindings",f.bindings,width,ui.Font.sized(15.0,ui.FACE_USER),accent()) }
+                    if height < 390.0 { demo_result(f,s.picked,width,mut v) }
+                    if !live { passage(mut v,s.picked,"prompt",d.prompt,width,ui.Font.sized(14.0,ui.FACE_USER),grey(180)) }
                     v.row("art",ui.Box { justify: .Center }) { mut v =>
                         v.stack("sky",ui.Box { w: .Fixed(size.w), h: .Fixed(size.h) }) { mut v =>
                             if d.sky is .Winter { if !s.winter.is_none() { v.image("plate",size,s.winter) } }
@@ -448,27 +449,29 @@ priv fn demo_view(s: Desk, pane: f32, height: f32, mut v: ui.View<Action>) {
                             }
                         }
                     }
-                    if height >= 390.0 { demo_result(f,mut v) }
+                    if height >= 390.0 { demo_result(f,s.picked,width,mut v) }
                     if live && ((d.sky is .Stars) || (d.sky is .Scanner) || (f.panel.kind is .Ledger)) {
-                        v.text_box("prefix",if s.items[s.idx].relative == "modules/ownership/log" { "Each call updates the same log, starting at [7]." } else { "Each step runs the function on a longer prefix of the input." },.Fill,.Hug,dim)
+                        passage(mut v,s.picked,"prefix",if s.items[s.idx].relative == "modules/ownership/log" { "Each call updates the same log, starting at [7]." } else { "Each step runs the function on a longer prefix of the input." },width,ui.Font.sized(14.0,ui.FACE_USER),grey(180))
                     }
-                    if live { v.text_box("note",preview_note(s.items[s.idx].relative,f),.Fill,.Hug,dim) }
+                    if live { passage(mut v,s.picked,"note",preview_note(s.items[s.idx].relative,f),width,ui.Font.sized(14.0,ui.FACE_USER),grey(180)) }
                 }
             }
         }
     }
 }
 
-priv fn demo_result(f: Frame, mut v: ui.View<Action>) {
-    let plain = ink(mut v,16.0,grey(235))
-    let dim = ink(mut v,14.0,grey(180))
+priv fn demo_result(f: Frame, picked: Picked, width: f32, mut v: ui.View<Action>) {
     let wide = f.code.len()+f.result.len() > 55
-    if wide { v.text_box("expr",f.code,.Fill,.Hug,plain) }
+    if wide { passage(mut v,picked,"expr",f.code,width,ui.Font.sized(16.0,ui.FACE_USER),grey(235)) }
     v.row("readout",ui.Box { gap: 12.0, align: .Center }) { mut v =>
-        if !wide { v.text("expr",f.code,plain) }
-        v.text("label","→",dim)
+        if !wide { say(mut v,picked,"expr",f.code,ui.Font.sized(16.0,ui.FACE_USER),grey(235)) }
+        say(mut v,picked,"label","→",ui.Font.sized(14.0,ui.FACE_USER),grey(180))
         v.row("highlight",ui.Box { w: if f.result.len() > 45 { .Fill } else { .Hug }, pad: ui.Insets.xy(5.0,2.0), style: v.style(ui.Style { bg: .Some(accent()) }) }) { mut v =>
-            v.text_box("value",f.result,if f.result.len() > 45 { .Fill } else { .Hug },.Hug,ink(mut v,16.0,grey(6)))
+            let font = ui.Font.sized(16.0,ui.FACE_USER)
+            let rows = strips(f.result,std.num.max(45.0,(width-60.0)/std.num.max(1.0,v.measure_text("0000000000",font)/10.0)).to_u64())
+            v.col("value",ui.Box { w: .Hug }) { mut v =>
+                for i in 0..rows.len() { say(mut v,picked,"row$i",rows[i].text,font,grey(6),rows[i].how,true) }
+            }
         }
     }
 }
