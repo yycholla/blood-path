@@ -4,5 +4,5 @@ namespace lab
 // space and hash.
 pub fn label(station: str, channel: u64) -> str {
     // Your code here
-    "$station #$channel"
+    station.clone()
 }

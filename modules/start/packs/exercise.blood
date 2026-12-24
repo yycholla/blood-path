@@ -1,5 +1,6 @@
 namespace lab
 
 pub fn packs() -> u64 {
-    3 * 4 + 2 * 4
+    // Your code here
+    0
 }
