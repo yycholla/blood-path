@@ -151,3 +151,85 @@ test "wrapped rows copy back as one line" {
     let sheet = sheet_rows("one two\nthree four\n\nfive",9)
     assert sheet[1].text == "three" && sheet[1].how == SOFT && sheet[sheet.len()-1].how == SAY
 }
+
+test "up and down keep the column they started from" {
+    provide { std.sys.Host, Grammar, LanguageServer, PreviewHost } {
+        let s = bench("abcdefgh\n\néé\nabcdefghij\nabc","Read this.")
+        let w = ui.Scene.open<Action>(1024,1360.0,860.0)
+        defer w.close()
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(s,mut sh,ui.OutlineText {},draw)
+        send(mut s,mut w,mut sh,.Focus { id: line_id(0) })
+        press(mut s,mut w,mut sh,.Home)
+        for _ in 0..5 { press(mut s,mut w,mut sh,.Right) }
+        // Lines not visited before, a blank one and one with wide bytes.
+        for at in [0u64,4,5,3] { press(mut s,mut w,mut sh,.Down); assert caret_spot(s,w).at == at }
+        // The last line holds, and going back returns to the column.
+        press(mut s,mut w,mut sh,.Down)
+        assert caret_spot(s,w) == Spot { row: 4, at: 3 }
+        press(mut s,mut w,mut sh,.Up)
+        assert caret_spot(s,w) == Spot { row: 3, at: 5 }
+        // A step aside and back takes a new column.
+        press(mut s,mut w,mut sh,.Up)
+        press(mut s,mut w,mut sh,.Left)
+        press(mut s,mut w,mut sh,.Right)
+        press(mut s,mut w,mut sh,.Down)
+        assert caret_spot(s,w) == Spot { row: 3, at: 2 }
+        // End keeps to the ends, and typing starts afresh.
+        press(mut s,mut w,mut sh,.End)
+        press(mut s,mut w,mut sh,.Down)
+        press(mut s,mut w,mut sh,.Up)
+        assert caret_spot(s,w) == Spot { row: 3, at: 10 }
+        press(mut s,mut w,mut sh,.Down)
+        send(mut s,mut w,mut sh,.Commit { text: "d" })
+        // Up and Down belong to an open list of suggestions.
+        press(mut s,mut w,mut sh,.Escape)
+        press(mut s,mut w,mut sh,.Up)
+        assert caret_spot(s,w) == Spot { row: 3, at: 4 }
+        // Selecting downward keeps the column too.
+        send(mut s,mut w,mut sh,.Focus { id: line_id(0) })
+        press(mut s,mut w,mut sh,.Home)
+        for _ in 0..5 { press(mut s,mut w,mut sh,.Right) }
+        for _ in 0..3 { send(mut s,mut w,mut sh,.Key { key: .Down, mods: SHIFT }) }
+        letter(mut s,mut w,mut sh,'c')
+        assert (s.clip ?? "") == "fgh\n\néé\nabcde"
+    }
+}
+
+test "the editor scrolls to keep the caret in view" {
+    provide { std.sys.Host, Grammar, LanguageServer, PreviewHost } {
+        let text = "line"
+        for _ in 0..79 { text.push("\nline") }
+        let s = bench(text,"Read this.")
+        let w = ui.Scene.open<Action>(4096,1360.0,860.0)
+        defer w.close()
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(s,mut sh,ui.OutlineText {},draw)
+        send(mut s,mut w,mut sh,.Focus { id: line_id(0) })
+        press(mut s,mut w,mut sh,.End)
+        for i in 1..80 {
+            press(mut s,mut w,mut sh,.Down)
+            assert caret_spot(s,w) == Spot { row: i, at: 4 } && in_view(w,i)
+        }
+        for i in 1..80 { press(mut s,mut w,mut sh,.Up); assert in_view(w,79-i) }
+        // A paste that grows the file shows its last line.
+        s.pasted = "\nmore".repeat(60)
+        letter(mut s,mut w,mut sh,'v')
+        assert caret_spot(s,w).row == 60 && in_view(w,60)
+        letter(mut s,mut w,mut sh,'z')
+        assert in_view(w,0)
+    }
+}
+
+priv fn in_view(w: ui.Scene<Action>, row: u64) -> bool {
+    let pane = w.rect_of(ui.key("desk").child("body").child("work").child("right").child("editor")) ?? return false
+    let line = w.rect_of(line_id(row)) ?? return false
+    line.y >= pane.y-0.5 && line.y+line.h <= pane.y+pane.h+0.5
+}
+
+// Where the scene shows the caret.
+priv fn caret_spot(s: Desk, w: ui.Scene<Action>) -> Spot {
+    let caret = w.eph.caret ?? return Spot { row: 999, at: 0 }
+    for i in 0..s.lines.len() { if caret.field == line_id(i) { return Spot { row: i, at: caret.at.to_u64() } } }
+    Spot { row: 999, at: 0 }
+}

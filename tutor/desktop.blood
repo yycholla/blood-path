@@ -3,8 +3,8 @@ namespace tutor
 priv enum Action {
     LessonTick(u64), Reading(bool),
     Source(bool), ToggleOutput, BeginResize(f32), ResizePanel(bool,f32,Pull), PreviewRun(u64,bool), ResizeGuide(f32,Pull), Touch(Bar,Grip), LetGo, SplashTick, Modules, Demo(Control), Timeline, Skill(str), Filter(u64), Save, Topic(str), Open(u64), Tab(u64), Edit(u64, ui.FieldChange), Split(u64), Rub(u64),
-    Press(Press), Pull(f32,f32), Release, Copy, PickAll, SelectAll, CopyCode(u64), CutCode(u64), PasteCode(u64), Undo(bool), Extend(u64,Step), Collapse(Step),
-    Tests(bool), Answer, Inspect(u64,bool), Poll(u64), Jump(u64,u64), Dismiss, Focus(u64), Indent(u64), Run(bool), Execute(bool), Reload, Discard, Cancel,
+    Press(Press), Pull(f32,f32), Release, Copy, PickAll, SelectAll, CopyCode(u64), CutCode(u64), PasteCode(u64), Undo(bool), Extend(u64,Step), Collapse(Step), Move(u64,Step),
+    Tests(bool), Answer, Inspect(u64,bool), Poll(u64), Jump(u64,u64), Dismiss, Indent(u64), Run(bool), Execute(bool), Reload, Discard, Cancel,
     Suggest(u64), Accept(u64), Hint(bool), CloseHints, Sync, SyncRun, Home, Advent(u64), Reset(bool), SpillTick(u64), Launch, Follow(u64), Halt
 }
 
@@ -69,6 +69,9 @@ priv struct Desk {
     priv grab: Spot = Spot { row: 0, at: 0 }
     priv reach: Spot = Spot { row: 0, at: 0 }
     priv caret_row: u64 = 0
+    priv aim: Option<Aim> = .None
+    // A line to scroll to once this update is done.
+    priv follow: Option<u64> = .None
     // The diagnostic clicked, or its count for the note above them.
     priv tapped: Option<u64> = .None
     // Text on its way to and from the system clipboard.
@@ -425,7 +428,7 @@ priv fn update(mut s: Desk, move msg: Action, move cmds: ui.Cmds<Action>) -> ui.
             let (a,b) = held(s,i)
             if s.span is .Some(_) { let _ = replace_code(mut s,a,b,"") }
             break_line(mut s,a.row)
-            cmds.focus(line_id(a.row+1))
+            go_to(mut s,a.row+1,mut cmds)
         }
         .Indent(i) => indent_code(mut s,i,mut cmds)
         .Press(p) => {
@@ -452,6 +455,8 @@ priv fn update(mut s: Desk, move msg: Action, move cmds: ui.Cmds<Action>) -> ui.
             let last = s.lines.len()-1
             let end = s.lines[last].value.len()
             select_code(mut s,Spot { row: 0, at: 0 },Spot { row: last, at: end },mut cmds)
+            // The view stays where it is.
+            s.follow = .None
         }
         .CopyCode(i) => {
             let (a,b) = held(s,i)
@@ -463,7 +468,7 @@ priv fn update(mut s: Desk, move msg: Action, move cmds: ui.Cmds<Action>) -> ui.
             if a == b { return move cmds }
             s.clip = .Some(code_text(s,a,b))
             let end = replace_code(mut s,a,b,"")
-            cmds.focus(line_id(end.row))
+            go_to(mut s,end.row,mut cmds)
         }
         .PasteCode(i) => {
             let text = pasteable(s.pasted)
@@ -471,17 +476,18 @@ priv fn update(mut s: Desk, move msg: Action, move cmds: ui.Cmds<Action>) -> ui.
             if text.is_empty() { return move cmds }
             let (a,b) = held(s,i)
             let end = replace_code(mut s,a,b,text)
-            cmds.focus(line_id(end.row))
+            go_to(mut s,end.row,mut cmds)
         }
         .Undo(back) => step_history(mut s,back,mut cmds)
         .Extend(i,step) => extend_code(mut s,i,step,mut cmds)
+        .Move(i,step) => move_caret(mut s,i,step,mut cmds)
         .Collapse(step) => collapse_code(mut s,step,mut cmds)
         .Rub(i) => {
             let at = s.lines[i].selection
             if s.span is .Some(_) {
                 let (a,b) = held(s,i)
                 let end = replace_code(mut s,a,b,"")
-                cmds.focus(line_id(end.row))
+                go_to(mut s,end.row,mut cmds)
             } else if at.anchor != at.caret || at.caret > 0 {
                 let pair = at.anchor == at.caret && inside_pair(s.lines[i].value,at.caret)
                 let selection = if pair { ui.FieldSelection { anchor: at.caret-1, caret: at.caret+1 } } else { at }
@@ -493,10 +499,9 @@ priv fn update(mut s: Desk, move msg: Action, move cmds: ui.Cmds<Action>) -> ui.
                 s.lines[i-1].set(line)
                 s.lines[i-1].select(offset, offset)
                 let _ = s.lines.try_remove(i)
-                cmds.focus(line_id(i-1))
+                go_to(mut s,i-1,mut cmds)
             }
         }
-        .Focus(i) => { s.span = .None; cmds.focus(line_id(i)) }
         .Tab(i) => { s.tab = i; s.topic = ""; s.compare = false }
         .Home => {
             if s.home || s.busy { return move cmds }
@@ -598,6 +603,8 @@ priv fn update(mut s: Desk, move msg: Action, move cmds: ui.Cmds<Action>) -> ui.
         cmds.after(std.time.millis(220),.Poll(s.tick))
     }
     if current != s.syntax.text {
+        s.aim = .None
+        if typing is .Some(i) && s.follow is .None { s.follow = .Some(i) }
         if !traveling { remember(mut s.history,s.syntax.text,burst,row,time) }
         if !s.preview.example && !s.player.demo.frames.is_empty() {
             s.preview.enabled = true

@@ -33,7 +33,7 @@ priv fn resolve(mut s: Desk, w: ui.Scene<Action>, msg: Action) {
             return
         }
         .Split(i) | .Indent(i) | .Rub(i) | .Suggest(i) | .CopyCode(i) | .CutCode(i) | .PasteCode(i) => i
-        .Inspect(i,_) | .Extend(i,_) => i
+        .Inspect(i,_) | .Extend(i,_) | .Move(i,_) => i
         _ => { return }
     }
     if i < s.lines.len() { follow_caret(mut s,w,i) }
@@ -71,6 +71,7 @@ priv fn run_desk(mut window: ui.Window, mut w: ui.Scene<Action>, mut s: Desk) ne
                 let cmds = ui.dispatch_prepare(mut w)
                 let after = desktop_update(mut s,move msg,move cmds)
                 ui.dispatch_commit(mut w,move after)
+                show_caret(mut s,mut w)
                 pump = .Draw
             }
         }

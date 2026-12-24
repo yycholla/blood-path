@@ -194,7 +194,7 @@ priv fn accept(mut s: Desk, n: u64, mut cmds: ui.Cmds<Action>) {
     let span = ui.FieldSelection { anchor: s.hints.start, caret }
     // Paste makes the replacement one undo step.
     let _ = s.lines[row].apply_change(ui.FieldChange { operation: .Paste, selection: span, text })
-    cmds.focus(line_id(row))
+    go_to(mut s,row,mut cmds)
 }
 
 priv fn hint_move(mut c: Completion, down: bool) {

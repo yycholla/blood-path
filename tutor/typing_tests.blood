@@ -49,6 +49,7 @@ priv fn send(mut s: Desk, mut w: ui.Scene<Action>, mut sh: ui.FakeShell, ev: ui.
                 let cmds = ui.dispatch_prepare(mut w)
                 let after = update(mut s,move msg,move cmds)
                 ui.dispatch_commit(mut w,move after)
+                show_caret(mut s,mut w)
                 pump = .Draw
             }
         }

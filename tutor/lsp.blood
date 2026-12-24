@@ -172,7 +172,7 @@ priv fn jump_to(mut s: Desk, mut cmds: ui.Cmds<Action>, line: u64, col: u64) {
     if line >= s.lines.len() { return }
     s.tests = false
     s.lines[line].select(col,col)
-    cmds.focus(line_id(line))
+    go_to(mut s,line,mut cmds)
 }
 
 priv fn poll_server(mut s: Desk, mut cmds: ui.Cmds<Action>) needs { LanguageServer } {

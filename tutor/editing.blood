@@ -28,10 +28,47 @@ priv enum Burst { Other, Typing, Erasing }
 priv const HISTORY: u64 = 200
 priv const PAUSE_NS: u64 = 1000000000
 
+// The column Up and Down aim for, as in Neovim. A shorter line holds the caret
+// back only while it is there. It counts from where the last such move left the
+// caret, so moving away in any other way starts afresh.
+@derive(Copy)
+priv struct Aim { priv spot: Spot, priv column: u64 }
+
+// End aims past every line, so the caret keeps to the ends.
+priv const LINE_END: u64 = std.u64.MAX
+
 // The scene ignores a caret it has already seen at this revision, so move on.
 priv fn put_caret(mut f: ui.TextField, anchor: u64, caret: u64) {
     f.select(anchor,caret)
     f.rev += 1
+}
+
+// Focus a line and bring it into view after this update.
+priv fn go_to(mut s: Desk, row: u64, mut cmds: ui.Cmds<Action>) {
+    s.caret_row = row
+    s.follow = .Some(row)
+    cmds.focus(line_id(row))
+}
+
+// Scroll the editor just far enough to show the line the caret went to. The
+// line may be new, so its place comes from the rows above it.
+priv fn show_caret(mut s: Desk, mut w: ui.Scene<Action>) {
+    let .Some(row) = s.follow else { return }
+    s.follow = .None
+    if s.tests || row >= s.lines.len() { return }
+    let pane = ui.key("desk").child("body").child("work").child("right").child("editor")
+    let .Some(view) = w.rect_of(pane) else { return }
+    let above = row
+    let count = s.lines.len()
+    if s.compare {
+        count = s.pairs.len()
+        above = for n in 0..count { if s.pairs[n].left == row { break n } } else { count }
+    }
+    let top = 18.0+above.to_f32()*26.0
+    let at = w.eph.scroll_of(pane)
+    let to = std.num.min(at,if above == 0 { 0.0 } else { top })
+    to = std.num.max(to,top+26.0-view.h)
+    if to != at { let _ = w.eph.scroll_by(pane,to-at,36.0+count.to_f32()*26.0-view.h,w.now_ns) }
 }
 
 priv fn ordered(a: Spot, b: Spot) -> (Spot,Spot) {
@@ -53,7 +90,7 @@ priv fn select_code(mut s: Desk, from: Spot, to: Spot, mut cmds: ui.Cmds<Action>
         s.span = .Some(Stretch { from, to })
         put_caret(mut s.lines[to.row],to.at,to.at)
     }
-    cmds.focus(line_id(to.row))
+    go_to(mut s,to.row,mut cmds)
 }
 
 priv fn code_text(s: Desk, a: Spot, b: Spot) -> str {
@@ -108,22 +145,46 @@ priv fn extend_code(mut s: Desk, i: u64, step: Step, mut cmds: ui.Cmds<Action>) 
     let at = s.lines[i].selection
     let from = if s.span is .Some(span) { span.from } else { Spot { row: i, at: at.anchor } }
     let to = Spot { row: i, at: at.caret }
-    let line = s.lines[i].value
+    let line = s.lines[i].value.clone()
     let last = s.lines.len()-1
     match step {
-        .Up => { to = if i == 0 { Spot { row: 0, at: 0 } } else { beside(s,i-1,at.caret) } }
-        .Down => { to = if i == last { Spot { row: i, at: line.len() } } else { beside(s,i+1,at.caret) } }
+        .Up => { to = if i == 0 { Spot { row: 0, at: 0 } } else { aim_at(mut s,i-1,column_of(s,to)) } }
+        .Down => { to = if i == last { Spot { row: i, at: line.len() } } else { aim_at(mut s,i+1,column_of(s,to)) } }
         .Left => { to = if at.caret > 0 { Spot { row: i, at: ui.edit_step(line,0,line.len(),at.caret,false,.Grapheme) } } else if i > 0 { Spot { row: i-1, at: s.lines[i-1].value.len() } } else { to } }
         .Right => { to = if at.caret < line.len() { Spot { row: i, at: ui.edit_step(line,0,line.len(),at.caret,true,.Grapheme) } } else if i < last { Spot { row: i+1, at: 0 } } else { to } }
         .Home => { to.at = 0 }
-        .End => { to.at = line.len() }
+        .End => { to = aim_at(mut s,i,LINE_END) }
     }
     select_code(mut s,from,to,mut cmds)
 }
 
-// The same column on another line, or its end.
-priv fn beside(s: Desk, row: u64, at: u64) -> Spot {
-    Spot { row, at: s.lines[row].value.floor_char_boundary(std.num.min(at,s.lines[row].value.len())) }
+priv fn column_of(s: Desk, p: Spot) -> u64 {
+    if s.aim is .Some(aim) && aim.spot == p { return aim.column }
+    count_chars(s.lines[p.row].value[0..p.at])
+}
+
+// That column on a line, or the line's end.
+priv fn aim_at(mut s: Desk, row: u64, column: u64) -> Spot {
+    let spot = Spot { row, at: char_at(s.lines[row].value,column) }
+    s.aim = .Some(Aim { spot, column })
+    spot
+}
+
+// Move the caret with no selection to keep.
+priv fn move_caret(mut s: Desk, i: u64, step: Step, mut cmds: ui.Cmds<Action>) {
+    let at = s.lines[i].selection
+    let len = s.lines[i].value.len()
+    let here = Spot { row: i, at: at.caret }
+    let to = match step {
+        .Up => aim_at(mut s,if i > 0 { i-1 } else { i },column_of(s,here))
+        .Down => aim_at(mut s,if i+1 < s.lines.len() { i+1 } else { i },column_of(s,here))
+        .End => aim_at(mut s,i,LINE_END)
+        .Home => Spot { row: i, at: 0 }
+        .Left => Spot { row: i, at: if at.anchor != at.caret { std.num.min(at.anchor,at.caret) } else if at.caret > 0 { ui.edit_step(s.lines[i].value,0,len,at.caret,false,.Grapheme) } else { 0 } }
+        .Right => Spot { row: i, at: if at.anchor != at.caret { std.num.max(at.anchor,at.caret) } else if at.caret < len { ui.edit_step(s.lines[i].value,0,len,at.caret,true,.Grapheme) } else { len } }
+    }
+    if step is .Left | .Right | .Home { s.aim = .None }
+    select_code(mut s,to,to,mut cmds)
 }
 
 // Drop a long selection. Left and Up leave the caret at its start.
@@ -133,10 +194,10 @@ priv fn collapse_code(mut s: Desk, step: Step, mut cmds: ui.Cmds<Action>) {
     let to = match step {
         .Left => a
         .Right => b
-        .Up => if a.row > 0 { beside(s,a.row-1,a.at) } else { a }
-        .Down => if b.row+1 < s.lines.len() { beside(s,b.row+1,b.at) } else { b }
+        .Up => if a.row > 0 { aim_at(mut s,a.row-1,column_of(s,a)) } else { a }
+        .Down => if b.row+1 < s.lines.len() { aim_at(mut s,b.row+1,column_of(s,b)) } else { b }
         .Home => Spot { row: span.to.row, at: 0 }
-        .End => Spot { row: span.to.row, at: s.lines[span.to.row].value.len() }
+        .End => aim_at(mut s,span.to.row,LINE_END)
     }
     select_code(mut s,to,to,mut cmds)
 }
@@ -156,7 +217,7 @@ priv fn type_over(mut s: Desk, change: ui.FieldChange, mut cmds: ui.Cmds<Action>
         return
     }
     let end = replace_code(mut s,a,b,change.text)
-    cmds.focus(line_id(end.row))
+    go_to(mut s,end.row,mut cmds)
 }
 
 // Remember the code before an edit.
@@ -225,6 +286,7 @@ priv fn code_cell(w: ui.Scene<Action>, row: u64, line: str) -> f32 {
 priv fn press_code(mut s: Desk, w: ui.Scene<Action>, p: Press) {
     let .Some(spot) = code_spot(s,w,p.x,p.y) else { return }
     s.picked = Picked {}
+    s.aim = .None
     let from = spot
     if p.shift && s.caret_row < s.lines.len() {
         from = if s.span is .Some(span) { span.from } else { Spot { row: s.caret_row, at: s.lines[s.caret_row].selection.anchor } }
@@ -272,11 +334,11 @@ priv fn code_keys(mut v: ui.View<Action>, s: Desk, i: u64) {
     v.on_key(.Char { ch: 'z' },ui.Mods { cmd: true, shift: true },.Undo(false))
     v.on_key(.Up,shift,.Extend(i,.Up))
     v.on_key(.Down,shift,.Extend(i,.Down))
+    v.on_key(.End,shift,.Extend(i,.End))
     if s.span is .Some(_) {
         v.on_key(.Left,shift,.Extend(i,.Left))
         v.on_key(.Right,shift,.Extend(i,.Right))
         v.on_key(.Home,shift,.Extend(i,.Home))
-        v.on_key(.End,shift,.Extend(i,.End))
         v.on_key(.Left,ui.Mods {},.Collapse(.Left))
         v.on_key(.Right,ui.Mods {},.Collapse(.Right))
         v.on_key(.Up,ui.Mods {},.Collapse(.Up))
@@ -289,5 +351,15 @@ priv fn code_keys(mut v: ui.View<Action>, s: Desk, i: u64) {
         v.on_key(.Delete,ui.Mods {},.Rub(i))
         v.on_key(.Backspace,ctrl,.Rub(i))
         v.on_key(.Delete,ctrl,.Rub(i))
+        return
+    }
+    v.on_key(.Up,ui.Mods {},.Move(i,.Up))
+    v.on_key(.Down,ui.Mods {},.Move(i,.Down))
+    v.on_key(.End,ui.Mods {},.Move(i,.End))
+    // A step aside and back would land where the aim began, so these drop it.
+    if s.aim is .Some(_) {
+        v.on_key(.Left,ui.Mods {},.Move(i,.Left))
+        v.on_key(.Right,ui.Mods {},.Move(i,.Right))
+        v.on_key(.Home,ui.Mods {},.Move(i,.Home))
     }
 }
