@@ -1,0 +1,8 @@
+namespace lab
+
+pub enum Mode { Short, Long }
+
+pub fn append_valid(mut log: Vec<i64>, batch: [i64], mode: Mode) -> u64 {
+    // Your code here
+    0
+}

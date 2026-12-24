@@ -1,0 +1,7 @@
+namespace lab
+
+test "First transmission" {
+    assert seconds(0) == 0
+    assert seconds(2) == 120
+    assert seconds(11) == 660
+}

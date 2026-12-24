@@ -1,0 +1,27 @@
+title = "Count the peaks"
+difficulty = "beginner"
+estimated_minutes = 5
+type = "exercise"
+
+[knowledge]
+requires = ["#loops", "#slices", "#conditions", "#updates", "#signed"]
+teaches = ["#counters"]
+expands = ["#conditions", "#loops"]
+utilizes = ["#bindings", "#updates", "#loops", "#slices", "#signed", "#comparisons", "#conditions", "#integers"]
+assesses = []
+
+[content]
+lesson = "lesson.md"
+hint = "hint.md"
+solution = "solution.md"
+practice = "practice.md"
+
+[exercise]
+source = "exercise.blood"
+tests = "exercise_tests.blood"
+starter = "starter.txt"
+inputs = []
+function = "peaks"
+techniques = [
+    { kind = "loop", hint = "Visit the readings in a loop and update a counter as you go." },
+]

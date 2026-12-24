@@ -1,0 +1,240 @@
+namespace tutor
+
+// The same rotated screen used for the demo illustrations. Keep the
+// horizontal light profile separate from the star and its hit target.
+@derive(Copy)
+priv enum Trail { Quiet, Body, Lit, Scatter }
+
+priv fn trail_pixels(kind: Trail) -> Vec<u8> {
+    let pixels = Vec.with_capacity<u8>(56*15*4)
+    for y in 0..15 {
+        for x in 0..56 {
+            let t = x.to_f32()/55.0
+            let d = y.to_f32()-7.0
+            let grain = (print_noise(x,y,53)%1000).to_f32()/1000.0
+            let flare = if kind is .Lit { 0.26+smooth_unit(t)*0.51 } else if kind is .Body { 0.26 } else { 0.0 }
+            let light = (0.32+flare)*(0.85+grain*0.3)*bell(d/(1.9+flare*0.9))
+            let tone = (halftone(x,y,light)-9).to_f32()
+            let alpha = std.num.min(255.0,tone*(0.13+flare)+bell(d*1.35)*(6.0+flare*60.0))
+            let spark = (kind is .Scatter) && grain < 0.46*bell(d/(0.7+t*6.5))*(1.0-t)
+            pixels.push(if spark { 255 } else { 246 })
+            pixels.push(if spark { 36 } else { 241 })
+            pixels.push(if spark { 64 } else { 232 })
+            pixels.push(if spark { (164.0*(1.0-t)).to_u8() } else { alpha.to_u8() })
+        }
+    }
+    move pixels
+}
+
+priv fn reverse_trail(kind: Trail) -> Vec<u8> {
+    let src = trail_pixels(kind)
+    let out = Vec.with_capacity<u8>(src.len())
+    for y in 0..15 {
+        for x in 0..56 {
+            for ch in 0..4 { out.push(src[(y*56+55-x)*4+ch]) }
+        }
+    }
+    move out
+}
+
+priv fn beacon_pixels() -> Vec<u8> {
+    let pixels = Vec.with_capacity<u8>(33*33*4)
+    for y in 0..33 {
+        for x in 0..33 {
+            let u = std.f32.abs(x.to_f32()-16.0)
+            let v = std.f32.abs(y.to_f32()-16.0)
+            let r = std.f32.sqrt(u*u+v*v)
+            let core = bell(r/3.4)
+            let rays = bell(std.num.min(u,v)*1.45)*bell(r/9.0)
+            let dust = (halftone(x,y,bell(r/6.2))-9).to_f32()/235.0
+            let light = std.num.min(1.0,core+0.68*rays+0.54*dust)*smooth_unit((16.0-r)/4.0)
+            let red = v > 3.0 && u < 0.5
+            pixels.push(255)
+            pixels.push(if red { 40 } else { 250 })
+            pixels.push(if red { 71 } else { 241 })
+            pixels.push((255.0*light).to_u8())
+        }
+    }
+    move pixels
+}
+
+priv fn comet_landing(mut c: ui.canvas.Ctx, x: f32, y: f32, age: f32, row: u64, width: f32, direction: f32) {
+    let z = c.bounds.w/width
+    let fade = 1.0-smooth_unit(age)
+    let reach = 4.0+12.0*fade
+    let white = ui.Color.srgb(255,249,238,fade)
+    scaled_beam(mut c,z,x-reach,y,x+reach,y,1.0,white)
+    scaled_beam(mut c,z,x,y-reach,x,y+reach,1.0,white)
+    for j in 0..18 {
+        let seed = print_noise(j,row,91)
+        let speed = 8.0+(seed%24).to_f32()
+        let run = speed*(1.0-(1.0-age)*(1.0-age))
+        let dy = ((seed/24%101).to_f32()-50.0)*0.009
+        let px = x+direction*run
+        if px < 1.0 || px >= width-2.0 { continue }
+        let py = y+run*dy
+        scaled_beam(mut c,z,px,py,px+direction*fade,py+dy*fade,1.1,if j%4 == 0 { white } else { ui.Color.srgb(251,42,66,fade) })
+    }
+}
+
+// Position is in lesson slots, so a resize never changes the destination.
+priv const TRAVEL: u64 = 18
+priv const LANDED: u64 = 30
+
+@derive(Copy)
+priv struct LessonSweep {
+    priv start: f32 = 0.0
+    priv frame: u64 = LANDED
+    priv generation: u64 = 0
+}
+
+priv fn lesson_position(sweep: LessonSweep, target: f32) -> f32 {
+    if sweep.frame >= TRAVEL { return target }
+    sweep.start+(target-sweep.start)*sweep.frame.to_f32()/TRAVEL.to_f32()
+}
+
+priv fn lesson_tick(mut sweep: LessonSweep, generation: u64, mut cmds: ui.Cmds<Action>) {
+    if generation != sweep.generation || sweep.frame >= LANDED { return }
+    sweep.frame += 1
+    if sweep.frame < LANDED { cmds.after(std.time.millis(16),.LessonTick(generation)) }
+}
+
+priv fn lesson_trails(s: Desk, mut v: ui.View<Action>, first: u64, end: u64, diameter: f32, length: f32) {
+    let count = end-first
+    let target = (s.idx-first).to_f32()
+    let sweep = s.sweep
+    if count <= 1 || sweep.frame >= LANDED {
+        constellation_line(mut v,s.print,count,s.idx-first,diameter,length)
+        return
+    }
+    let pitch = (length-diameter)/(count-1).to_f32()
+    let pos = pitch*lesson_position(sweep,target)
+    let x = diameter*0.5+pos
+    let backwards = sweep.start > target
+    let before = std.num.min(pitch,pos)
+    let after = std.num.min(pitch,length-diameter-pos)
+    let arriving = sweep.frame >= TRAVEL
+    v.row("flight",ui.Box { h: .Fill, align: .Center, pad: ui.Insets.xy(diameter*0.5,0.0) }) { mut v =>
+        print_trail(mut v,s.print,"left",pos-before,false,false)
+        if before > 0.0 && !s.print.lit.is_none() {
+            v.image("before",ui.Size { w: before, h: 15.0 },if backwards { s.print.backDust } else { s.print.lit })
+        }
+        if after > 0.0 && !s.print.lit.is_none() {
+            v.image("after",ui.Size { w: after, h: 15.0 },if backwards { s.print.backLit } else { s.print.scatter })
+        }
+        print_trail(mut v,s.print,"right",length-diameter-pos-after,false,false)
+    }
+    // Center a beacon over the moving point, leaving the buttons above it.
+    v.row("head",ui.Box { h: .Fill, align: .Center }) { mut v =>
+        if pos > 0.0 { v.rect("offset",ui.Box { w: .Fixed(pos) }) }
+        v.row("center",ui.Box { w: .Fixed(diameter), h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            if !s.print.beacon.is_none() { v.image("light",ui.Size { w: 33.0, h: 33.0 },s.print.beacon) }
+        }
+    }
+    if arriving {
+        let age = (sweep.frame-TRAVEL).to_f32()/(LANDED-TRAVEL).to_f32()
+        v.canvas("landing",ui.Size { w: length, h: 32.0 }) { mut c, _ =>
+            comet_landing(mut c,x,16.0,age,s.idx,length,if backwards { -1.0 } else { 1.0 })
+        }
+    }
+}
+
+priv fn constellation_line(mut v: ui.View<Action>, kit: PrintKit, count: u64, current: u64, diameter: f32, length: f32) {
+    if count <= 1 || kit.trail.is_none() { return }
+    let pitch = (length-diameter)/(count-1).to_f32()
+    v.row("trails",ui.Box { h: .Fill, align: .Center, pad: ui.Insets.xy(diameter*0.5,0.0) }) { mut v =>
+        for i in 1..count {
+            let span = std.num.min(pitch,56.0)
+            if i == current+1 {
+                v.image("dust$i",ui.Size { w: span, h: 15.0 },kit.scatter)
+                print_trail(mut v,kit,"after$i",pitch-span,false,false)
+            } else {
+                print_trail(mut v,kit,"tail$i",pitch,false,i == current)
+            }
+        }
+    }
+}
+
+priv fn sample_stars(mut v: ui.View<Action>, kit: PrintKit, count: u64, current: u64, width: f32) {
+    let pitch = width/count.to_f32()
+    v.stack("samplePath",ui.Box { w: .Fixed(width), h: .Fixed(28.0) }) { mut v =>
+        constellation_line(mut v,kit,count,current,pitch,width)
+        v.row("stars",ui.Box { h: .Fill }) { mut v =>
+            for i in 0..count {
+                let star = if i == current { kit.beacon } else if i < current { kit.point } else { kit.faint }
+                let size: f32 = if i == current { 33.0 } else if i < current { 21.0 } else { 15.0 }
+                v.row("sample$i",ui.Box { w: .Fixed(pitch), h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                    if !star.is_none() { v.image("star",ui.Size { w: size, h: size },star) }
+                }
+                v.on_click(.Demo(.Seek(i)))
+            }
+        }
+    }
+}
+
+test "lesson trails brighten into a white core and scatter reproducibly" {
+    let quiet = trail_pixels(.Quiet)
+    let lit = trail_pixels(.Lit)
+    let scatter = trail_pixels(.Scatter)
+    assert quiet.len() == 56*15*4
+    assert scatter == trail_pixels(.Scatter)
+    assert scatter != quiet
+    assert trail_pixels(.Body) != quiet && trail_pixels(.Body) != lit
+    let tip: u64 = (7*56+55)*4+3
+    assert lit[tip] > quiet[tip]
+    let star = beacon_pixels()
+    let center: u64 = (16*33+16)*4
+    assert star.len() == 33*33*4
+    assert star[center+1] >= 240 && star[center+3] == 255
+    assert star[3] == 0
+}
+
+// Reuse the lesson star's light mask with a distinct ink for assessment.
+priv fn assessment_pixels() -> Vec<u8> {
+    let pixels = point_pixels(false,255.0)
+    for i in 0..441 {
+        pixels[i*4] = 83
+        pixels[i*4+1] = 255
+        pixels[i*4+2] = 195
+    }
+    move pixels
+}
+
+priv fn gap_pixels() -> Vec<u8> {
+    let pixels = trail_pixels(.Quiet)
+    for i in 0..840 {
+        pixels[i*4] = 255
+        pixels[i*4+1] = 150
+        pixels[i*4+2] = 33
+        pixels[i*4+3] = pixels[i*4+3]*3
+    }
+    move pixels
+}
+
+// Keep the grain at a consistent scale. Only the final tile flares into a node.
+priv fn print_trail<Msg>(mut v: ui.View<Msg>, kit: PrintKit, key: str, width: f32, gap: bool, bright: bool) {
+    if width <= 0.0 { return }
+    let n = std.num.max(1u64,(width/56.0+0.5).to_u64())
+    v.row(key,ui.Box { w: .Fixed(width), h: .Fixed(15.0), align: .Center }) { mut v =>
+        for j in 0..n {
+            let id = if gap { kit.gap } else if bright && j+1 == n { kit.lit } else { kit.trail }
+            if !id.is_none() { v.image("tile$j",ui.Size { w: width/n.to_f32(), h: 15.0 },id) }
+        }
+    }
+}
+
+test "lesson sweeps retarget from the visible slot and stop scheduling at rest" {
+    let cmds = ui.Cmds.new<Action>()
+    let motion = LessonSweep { start: 0.0, frame: 0, generation: 1 }
+    for _ in 0..TRAVEL/2 { lesson_tick(mut motion,1,mut cmds) }
+    let halfway = lesson_position(motion,4.0)
+    assert halfway == 2.0
+    motion = LessonSweep { start: halfway, frame: 0, generation: 2 }
+    lesson_tick(mut motion,1,mut cmds)
+    assert motion.frame == 0 && lesson_position(motion,0.0) == 2.0
+    for _ in 0..TRAVEL/2 { lesson_tick(mut motion,2,mut cmds) }
+    assert lesson_position(motion,0.0) == 1.0
+    for _ in 0..LANDED { lesson_tick(mut motion,2,mut cmds) }
+    assert motion.frame == LANDED && lesson_position(motion,0.0) == 0.0
+    assert reverse_trail(.Lit)[7*56*4+3] == trail_pixels(.Lit)[(7*56+55)*4+3]
+}

@@ -1,0 +1,281 @@
+namespace tutor
+
+priv extern service PreviewHost {
+    fn binding(text: [u8], function: [u8], name: [u8], mut points: [u32]) = "tutor_preview_binding"
+    fn start(source: [u8], driver: [u8]) -> i32 = "tutor_preview_start"
+    fn poll(mut bytes: [u8]) -> i32 = "tutor_preview_poll"
+    fn stop() = "tutor_preview_stop"
+}
+
+priv struct Preview {
+    priv names: Vec<str> = []
+    priv example: bool = false
+    priv enabled: bool = false
+    priv revision: u64 = 0
+    priv message: str = ""
+    priv error: str = ""
+}
+
+priv fn short_value(value: str) -> str {
+    if value.is_empty() { return "\"\"" }
+    let text = value.replace("\n","↵").replace("\r","").replace(" ","·")
+    let length: u64 = 0
+    for _ in text.chars() { length += 1; if length > 14 { break } }
+    if length <= 14 { return move text }
+    "${text[0..text.floor_char_boundary(12)]}…"
+}
+
+// Inputs remain visible. Only observable outputs drive the live scene.
+// Prefix calls show how the output changes, never inferred local variables.
+priv fn apply_preview(path: str, mut d: Demo, values: Vec<str>) -> bool {
+    let id = path.replace("modules/","")
+    let stride: u64 = if id == "fieldwork/aggregate" || id == "ownership/batch" { 2 } else { 1 }
+    if values.len() != d.frames.len()*stride { return false }
+    let previous = if id == "ownership/log" || id == "ownership/batch" { "[7]" } else if d.sky is .Scanner { "[]" } else if id == "fieldwork/report" { "0 samples / 0 total" } else { "0" }
+    let shift_scale: u64 = 180
+    if id == "basics/shift" {
+        for value in values { shift_scale = std.num.max(shift_scale,std.num.parse_u64(value) ?? return false) }
+    }
+    for i in 0..d.frames.len() {
+        let v = values[i*stride]
+        let f = d.frames[i].clone()
+        f.observed = true
+        let small = short_value(v)
+        f.result = if v.is_empty() { "\"\"" } else { v.clone() }
+        match d.sky {
+            .Lock => f.lit = v == "go"
+            .Winter => {
+                f.lit = v == f.expected
+                f.bindings = "Expected ${f.expected}"
+            }
+            .Gauge => {
+                f.lit = if id == "basics/battery" { v == "low" } else if id.starts_with("errors/") { !v.starts_with("fail") } else { v == "true" }
+            }
+            .Scanner => f.lit = v != previous
+            .Stars => {
+                if id == "fieldwork/aggregate" { f.result = "count $v   total ${values[i*stride+1]}" }
+                if id == "collections/first" || id == "collections/position" {
+                    f.result = if v == "null" { ".None" } else { ".Some($v)" }
+                }
+                f.lit = v != previous
+            }
+            .Inventory => {
+                if id.starts_with("start/") {
+                    let returned = std.num.parse_u64(v) ?? return false
+                    f.counted = .Some(returned)
+                    if id == "start/value" { f.count = std.num.min(6u64,returned) }
+                }
+            }
+            .Clock => {
+                if f.duration is .Some(interval) {
+                    let seconds = std.num.parse_u64(v) ?? return false
+                    f.duration = .Some(DurationSample { returned: seconds, shared_scale: shift_scale, ..interval })
+                    f.result = if interval.extra.is_some() { "$seconds min" } else { "$seconds s" }
+                } else {
+                    let n: Option<u64> = try std.num.parse_u64(v.replace("Trip: ","").replace(" min",""))
+                    f.count = if n is .Some(units) { std.num.min(6u64,units/60) } else { 0 }
+                }
+            }
+            .Radio => {
+                f.lit = match id {
+                    "patterns/state" => v == ".On"
+                    "patterns/transfer" => v == ".Ringing"
+                    "models/maybe" => f.label != "?" && v == "reading ${f.label}"
+                    "errors/channel" | "errors/review" => v == f.label
+                    _ => f.label != "?" && v == "channel ${f.label}" && (id != "patterns/protocol" || (f.label != "0" && f.label != "10"))
+                }
+                if i > 0 && (id == "patterns/state" || id == "patterns/transfer") {
+                    f.code = if id == "patterns/state" { "step($previous, ${f.label})" } else { "next_alarm($previous, ${f.label})" }
+                }
+            }
+            .Console => {
+                match f.panel.kind {
+                    .Ledger => {
+                        let changed = v != previous
+                        f.panel.names[1] = "OUTPUT"
+                        f.panel.values[1] = if changed { "changed" } else { "same" }
+                        f.panel.to = if changed { 1.0 } else { 0.0 }
+                        if id == "ownership/batch" {
+                            let added = values[i*stride+1]
+                            let log = std.json.decode<Vec<i64>>(v) ?? return false
+                            f.result = "$v   added $added"
+                            f.panel.values[2] = "$added / ${log.len()}"
+                        } else if id == "fieldwork/report" {
+                            f.panel.names[2] = "REPORT"
+                            f.panel.values[2] = short_value(v.replace(" samples","").replace(" total",""))
+                        } else { f.panel.values[2] = small.clone() }
+                    }
+                    .Water => {
+                        let n = std.num.parse_f64(v) ?? 0.0
+                        f.panel.to = std.num.clamp(n,0.0,5.0).to_f32()
+                        f.panel.values = [small.clone(),f.label.clone(),small.clone()]
+                        f.panel.names[1] = "INPUT (L)"
+                    }
+                    .Temperature | .Route => f.panel.values[1] = small.clone()
+                    .Rule => {
+                        f.panel.values[1] = small.clone()
+                        f.panel.answer = .Some(std.num.clamp(std.num.parse_f64(v) ?? 0.0,-7.0,18.0).to_f32())
+                    }
+                    .File => {
+                        if id == "fieldwork/station" {
+                            f.panel.values[2] = small.clone()
+                        } else {
+                            f.panel.names = ["CALL","PROBE","RETURNED"]
+                            f.panel.values = ["${i+1}","→",small.clone()]
+                        }
+                    }
+                    .Badge | .Transfer => {
+                        if id == "collections/counterexample" {
+                            f.panel.values[1] = small.clone()
+                        } else if id == "basics/text" {
+                            f.panel.values[1] = small.clone()
+                            f.panel.values[2] = if v == "Ridge" { "yes" } else { "no" }
+                        } else if id == "ownership/receipt" {
+                            let fields = std.json.decode<Vec<str>>(v) ?? return false
+                            if fields.len() != 2 { return false }
+                            f.panel.names = ["INPUT","NAME","SUMMARY"]
+                            f.panel.values[1] = short_value(fields[0])
+                            f.panel.values[2] = short_value(fields[1])
+                        } else if id == "patterns/adapter" {
+                            f.panel.names = ["INPUT","UNIT","RETURNED"]
+                            f.panel.values[1] = "metres"
+                            f.panel.values[2] = small.clone()
+                        } else if id == "patterns/review" {
+                            f.panel.names = ["DEVICE","CURRENT","RETURNED"]
+                            let current = f.panel.values[2].clone()
+                            f.panel.values[1] = move current
+                            f.panel.values[2] = small.clone()
+                        } else { f.panel.values[2] = small.clone() }
+                    }
+                }
+            }
+        }
+        previous = v.clone()
+        d.frames[i] = move f
+    }
+    true
+}
+
+priv fn queue_preview(mut s: Desk, mut cmds: ui.Cmds<Action>, delay: i64) needs { PreviewHost } {
+    PreviewHost.stop()
+    s.preview.revision += 1
+    s.preview.error = ""
+    s.preview.message = "Waiting for edits…"
+    s.player.playing = false
+    s.player.animate_once = false
+    s.player.generation += 1
+    cmds.after(std.time.millis(delay),.PreviewRun(s.preview.revision,false))
+}
+
+priv fn poll_preview(mut s: Desk, mut cmds: ui.Cmds<Action>, rev: u64, polling: bool) needs { PreviewHost } {
+    if rev != s.preview.revision || !s.preview.enabled || !s.player.visible { return }
+    let path = s.items[s.idx].relative
+    if !polling {
+        let advent = s.player.demo.sky is .Winter
+        let d = if advent { winter_reset(s.player.demo) } else { preview_cases(path,s.player.alternate) }
+        s.preview.names.clear()
+        let program = observe_source(path,source(s),mut s.preview.names)
+        let driver = if advent { winter_driver(d) } else { make_driver(path,s.player.alternate,mut d,!s.preview.names.is_empty()) }
+        s.player.demo = move d
+        s.player.index = std.num.min(s.player.index,s.player.demo.frames.len()-1)
+        s.player.clock = s.player.index*DEMO_TICKS+DEMO_TICKS*4/5
+        if PreviewHost.start(std.bytes.of_str(program),std.bytes.of_str(driver)) == 0 {
+            s.preview.error = "Could not start blood run. Check PATH and temporary storage."
+            return
+        }
+        s.preview.message = "Running your code…"
+    } else {
+        let bytes = Vec.filled<u8>(32768,0)
+        let n = PreviewHost.poll(mut bytes.items.slice_mut(0,32768))
+        if n != 0 {
+            let diagnostic = if n < -4 { std.text.from_utf8_slice(bytes.view_of()[0..(-n-4).to_u64()]) ?? "Invalid compiler output." } else { "" }
+            if !s.preview.names.is_empty() && (diagnostic.starts_with("[check]") || diagnostic.starts_with("[load]")) {
+                // A recursive call, unusual type or invalid edit may make
+                // instrumentation fail. Report only original diagnostics.
+                s.preview.names.clear()
+                let d = preview_cases(path,s.player.alternate)
+                let driver = preview_driver(path,s.player.alternate,mut d)
+                if PreviewHost.start(std.bytes.of_str(source(s)),std.bytes.of_str(driver)) != 0 {
+                    cmds.after(std.time.millis(45),.PreviewRun(rev,true))
+                    return
+                }
+            }
+            if n < 0 {
+                s.preview.error = if n == -2 { "Preview stopped after 8 seconds." } else if n == -3 { "Preview output exceeded 32 KiB." }
+                    else if n < -4 { diagnostic.clone() }
+                    else { "Preview process stopped without a result." }
+                return
+            }
+            let raw = std.text.from_utf8_slice(bytes.view_of()[0..n.to_u64()]) ?? ""
+            let values = std.json.decode<Vec<str>>(raw) ?? []
+            if !apply_observations(path,mut s.player.demo,s.preview.names,values) { s.preview.error = "Unexpected preview output. Check the exercise signature."; return }
+            s.preview.message = ""
+            s.player.generation += 1
+            s.player.clock = s.player.index*DEMO_TICKS
+            s.player.playing = true
+            s.player.animate_once = true
+            cmds.after(std.time.millis(DEMO_MS.to_i64()),.Demo(.Tick(s.player.generation)))
+            return
+        }
+    }
+    cmds.after(std.time.millis(45),.PreviewRun(rev,true))
+}
+
+priv fn preview_note(path: str, f: Frame) -> str {
+    if advent_day(path) > 0 { return if f.lit { "This example matches. Run tests to try your puzzle input." } else { "This bulb stays dark until solve returns the expected answer." } }
+    if path == "modules/basics/shift" {
+        if f.duration is .Some(shift) && shift.shared_scale > 180 { return "The scale expanded to fit your return. Compare the exact minutes on both rows." }
+        return "Choose a pair of hours and extra minutes. Each tick marks one hour. A match covers only this pair."
+    }
+    if f.duration is .Some(interval) && interval.returned > 1800 { return "The scale expanded to fit your result. Compare the times in minutes and seconds." }
+    if f.reading is .Some(_) {
+        if path == "modules/errors/review" || path == "modules/patterns/protocol" { return "The ticks show n after parsing and any fallback, up to 30. Compare it with the returned value." }
+        if path == "modules/collections/walk" { return "Red bars show totals from −30 to 30. Star height is decorative. Red links mark changes in the return." }
+        return "Red bars show the count up to five. Star height is decorative. Red links mark changes in the return."
+    }
+    if f.minutes is .Some(_) { return "The dials show the named minutes before the final expression. Each full dial holds 60 minutes." }
+    if f.threshold is .Some(_) && path == "modules/types/debug" { return "The red line marks minimum. The bars show what your comparison returned." }
+    match path {
+        "modules/start/value" => if f.count == 0 { "Your function returned zero. The order calls for three sensors." } else if (f.counted ?? 0) > 6 { "Only six sensors fit here. The number above is your full return." } else { "One sensor appears for each unit you return. The order calls for three." }
+        "modules/basics/seconds" | "modules/basics/calls" => "Choose minutes below the bars. Each tick marks a minute. A match covers this input only."
+        "modules/basics/text" => "Each dot in RECEIVED marks a space. Empty quotes mean no characters."
+        "modules/basics/label" => "Each dot in the call sign marks one space. Compare the spelling and channel with the two inputs."
+        "modules/basics/truth" => "Tall means true. Short means false. Red marks the selected count."
+        "modules/basics/battery" => "Tall means the low warning is on. Read the words under each percentage. Red marks the selection."
+        "modules/types/signed" | "modules/models/rise" => "The endpoints show the inputs. The middle number is your signed change."
+        "modules/models/badge" => "Compare the two fields with the returned badge. Each dot marks a space."
+        "modules/types/logic" | "modules/types/debug" => "Tall bars mean true. Short bars mean false. Red marks the selection."
+        "modules/collections/first" | "modules/collections/position" | "modules/collections/peaks" | "modules/collections/walk" | "modules/patterns/survey" => "Read left to right. Star heights have no numeric meaning. Red links mark a change in the return."
+        "modules/types/ticket" => "Choose hours and extra minutes. Dots mark spaces in the ticket. Compare the full return below the panel."
+        "modules/models/link" | "modules/models/maybe" | "modules/patterns/protocol" => "Bright waves mean the returned message carries the expected number. Read the text for missing or rejected inputs."
+        "modules/errors/channel" | "modules/errors/review" => "Bright waves mean the result matches the input digits. The same number can also come from a fallback."
+        "modules/fieldwork/sandbox" => "Both calls show the returned text. The return alone cannot tell whether a file was written."
+        "modules/fieldwork/lines" | "modules/fieldwork/report" | "modules/errors/screen" => "Dots mark spaces. Compare each return with the preceding one."
+        "modules/fieldwork/aggregate" => "Read both fields. A repeated reading can change both the count and the total."
+        "modules/start/math" => inventory_note(f,14,"batteries")
+        "modules/start/check" => {
+            let n = std.num.parse_u64(f.result) ?? 0
+            let detail = if n > 10 { "Expected 10. Both racks are full and your result is ${n-10} over." }
+            else if n == 10 { "10 of 10 slots lit. Your result matches the expected capacity." }
+            else { "$n of 10 slots lit. Your result is ${10-n} short of the expected capacity." }
+            "$detail Lights alternate between racks. Your function returns only the total."
+        }
+        "modules/start/packs" => inventory_note(f,20,"kits")
+        "modules/basics/names" => if !f.has_boxes { "White marks show the target. Red marks show your return up to 22. Name boxes and per_box to draw your stock." }
+            else if f.items.is_none() { "Each box is empty until you define per_box. The target is six items in each box." }
+            else { "The picture fits up to six boxes of twelve. The exercise asks for three boxes of six." }
+        "modules/collections/clean" | "modules/collections/review" | "modules/ownership/log" => "KEEP means your output changed. SKIP means it stayed the same."
+        "modules/fieldwork/station" => if f.panel.values[0] == "site" { "The dot marks a leading space. The arrow marks a trailing newline." } else { "This path is missing from the in-memory filesystem." }
+        "modules/types/gate" => "The airlock opens only when your function returns \"go\"."
+        "modules/types/decimal" | "modules/types/ration" => "Each team's tank shows your return value, on a scale of 0 to 5 L."
+        "modules/collections/counterexample" => if f.result == "10" { "The two sensor checks disagree here." } else { "The two sensor checks agree here." }
+        _ => "Select an example tab to compare with the guided demonstration."
+    }
+}
+
+priv fn inventory_note(f: Frame, target: u64, unit: str) -> str {
+    let n = f.counted ?? 0
+    let difference = if n < target { "${target-n} short" } else if n > target { "${n-target} over" } else { "a match" }
+    let limit = if n > 22 { " Only 22 red marks fit." } else { "" }
+    "White marks count $target $unit. Red marks show your return, $difference.$limit"
+}

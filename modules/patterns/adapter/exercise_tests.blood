@@ -1,0 +1,8 @@
+namespace lab
+
+test "Adapter · translate a reading" {
+    assert adapt(Legacy { km: 3 }).metres == 3000
+    assert adapt(Legacy { km: -1 }).metres == -1000
+    assert adapt(Legacy { km: 0 }).metres == 0
+    assert adapt(Legacy { km: -7 }).metres == -7000
+}

@@ -1,0 +1,7 @@
+namespace lab
+
+pub fn stock() -> u64 {
+    let boxes = 3
+    // Your code here
+    boxes
+}

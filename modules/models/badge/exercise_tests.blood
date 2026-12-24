@@ -1,0 +1,8 @@
+namespace lab
+
+test "Make a station badge" {
+    assert badge(Site { name: "Peak", code: 3 }) == "Peak #3"
+    assert badge(Site { name: "Bay", code: 0 }) == "Bay #0"
+    assert badge(Site { name: "North Bay", code: 12 }) == "North Bay #12"
+    assert badge(Site { name: "Peak", code: 0 }) == "Peak #0"
+}

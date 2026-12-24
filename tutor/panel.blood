@@ -1,0 +1,187 @@
+namespace tutor
+
+@derive(Copy)
+priv enum Instrument { Badge, Transfer, File, Ledger, Water, Temperature, Route, Rule }
+
+priv struct Panel {
+    priv kind: Instrument = .Badge
+    priv names: Vec<str> = []
+    priv values: Vec<str> = []
+    priv rows: Vec<str> = []
+    priv answer: Option<f32> = .None
+    priv from: f32 = 0.0
+    priv to: f32 = 0.0
+    priv x1: f32 = 0.0
+    priv x2: f32 = 0.0
+}
+
+priv fn station_x(i: u64) -> f32 { 105.0+210.0*i.to_f32() }
+
+// A narrow strip of brushed metal around each readout. The inner edge,
+// rivets and vents share the airlock's lighting and print screen.
+priv fn casing(x: f32, y: f32) -> f32 {
+    let u = std.f32.abs(x-95.0)
+    let v = std.f32.abs(y-51.0)
+    if u > 94.0 || v > 50.0 || u+v > 132.0 { return -1.0 }
+    let rim = std.num.min(94.0-u,std.num.min(50.0-v,132.0-u-v))
+    if rim < 2.0 { return 0.84 }
+    if rim > 13.0 { return 0.035+0.10*bell((x-63.0)/31.0)*std.f32.exp(-y/48.0) }
+    if rim > 11.0 { return 0.04 }
+    if (u-78.0)*(u-78.0)+(v-44.0)*(v-44.0) < 8.0 { return 0.03 }
+    if u < 29.0 && y > 92.0 && x.to_u64()%5 < 3 { return 0.04 }
+    0.2+0.54*bell((y-6.0)/7.0)+0.19*bell((u-88.0)/4.0)
+}
+
+priv fn casing_pixels() -> Vec<u8> {
+    let pixels = Vec.with_capacity<u8>(190*102*4)
+    for y in 0..102 {
+        for x in 0..190 {
+            let l = casing(x.to_f32(),y.to_f32())
+            let tone = halftone(x,y,l)
+            pixels.push(tone)
+            pixels.push(tone)
+            pixels.push(tone)
+            pixels.push(if l < 0.0 { 0 } else { 255 })
+        }
+    }
+    move pixels
+}
+
+priv fn panel_art(mut c: ui.canvas.Ctx, p: Panel, phase: f32) {
+    let progress = smooth_unit(phase*1.35)
+    match p.kind {
+        .Route => {
+            for i in 0..11 {
+                let x = 75.0+i.to_f32()*48.0
+                beam(mut c,x,50.0,x,169.0,1.0,grey(53))
+            }
+            for i in 0..6 {
+                let y = 50.0+i.to_f32()*23.0
+                beam(mut c,75.0,y,555.0,y,1.0,grey(53))
+            }
+            let x = 75.0+p.x1*48.0
+            let y = 50.0+(10.0-p.from)*23.0
+            let u = 75.0+p.x2*48.0
+            let v = 50.0+(10.0-p.to)*23.0
+            beam(mut c,x,y,u,y,1.5,grey(190))
+            beam(mut c,u,y,u,v,2.5,accent())
+            beam(mut c,x,y,x+0.1,y,9.0,grey(244))
+            beam(mut c,u,v,u+0.1,v,9.0,accent())
+            target(mut c,x+(u-x)*progress,y+(v-y)*progress,13.0)
+        }
+        .Temperature | .Rule => {
+            let signed = p.kind is .Temperature
+            let scale: f32 = if signed { 40.0 } else { 22.0 }
+            let zero: f32 = if signed { 315.0 } else { 188.0 }
+            let start = zero+p.from*scale
+            let end = zero+p.to*scale
+            for i in 0..23 {
+                let x = zero+(i.to_f32()-9.0)*scale
+                if x < 36.0 || x > 594.0 { continue }
+                let h: f32 = if i == 9 { 31.0 } else { 7.0 }
+                beam(mut c,x,103.0-h,x,103.0+h,1.0,grey(137))
+            }
+            beam(mut c,35.0,103.0,595.0,103.0,1.0,grey(115))
+            if signed {
+                let tip = start+(end-start)*progress
+                beam(mut c,start,103.0,tip,103.0,4.0,accent())
+                beam(mut c,start,103.0,start+0.1,103.0,9.0,grey(240))
+                target(mut c,tip,103.0,13.0)
+            } else {
+                let high = p.names[1] == "Highest"
+                beam(mut c,zero,82.0,start,82.0,5.0,grey(211))
+                beam(mut c,if high { zero } else { start },124.0,if high { end } else { start+p.to*scale },124.0,5.0,grey(169))
+                let answer = if p.answer is .Some(n) { zero+n*scale } else if high { std.num.max(start,end) } else { start+p.to*scale }
+                target(mut c,zero+(answer-zero)*progress,103.0,12.0)
+            }
+        }
+        .Water => {
+            let level = p.to*progress
+            for i in 0..3 {
+                let x = station_x(i)
+                let n = if i == 1 { p.from-level*2.0 } else { level }
+                for side in [-1.0f32,1.0] {
+                    for j in 0..5 {
+                        let u = x+side*(50.0+j.to_f32())
+                        beam(mut c,u,51.0,u,154.0,1.0,grey(halftone(j,i,0.6)))
+                    }
+                    if i == 1 {
+                        beam(mut c,x+side*55.0,113.0,x+side*155.0,113.0,5.0,grey(92))
+                        if p.to > 0.0 {
+                            beam(mut c,x+side*55.0,113.0,x+side*(55.0+100.0*progress),113.0,2.0,accent())
+                        } else { beam(mut c,x+side*102.0,103.0,x+side*102.0,123.0,4.0,accent()) }
+                    }
+                }
+                beam(mut c,x-53.0,155.0,x+53.0,155.0,3.0,grey(214))
+                for j in 0..40 {
+                    if j.to_f32() >= n*8.0 { break }
+                    let y = 151.0-j.to_f32()*2.5
+                    beam(mut c,x-47.0,y,x+47.0,y,1.5,if i == 1 { grey(185) } else { accent() })
+                }
+            }
+        }
+        .Ledger => {
+            let y = 46.0+p.from*23.0
+            beam(mut c,34.0,y,43.0,y,4.0,accent())
+            beam(mut c,154.0,y,185.0,y,1.0,accent())
+            beam(mut c,185.0,y,211.0,110.0,1.0,accent())
+            beam(mut c,211.0,110.0,254.0,110.0,1.0,accent())
+            let stop: f32 = if p.to > 0.0 { 458.0 } else { 400.0 }
+            beam(mut c,377.0,110.0,377.0+(stop-377.0)*progress,110.0,2.0,grey(199))
+            if p.to == 0.0 { beam(mut c,401.0,100.0,401.0,120.0,3.0,accent()) }
+        }
+        .Transfer | .File | .Badge => {
+            let start = if p.from == 2.0 { 315.0f32 } else { 105.0f32 }
+            let end = if p.from == 1.0 { 315.0f32 } else if p.from == 0.0 && !(p.kind is .Badge) { 105.0f32 } else { 525.0f32 }
+            beam(mut c,105.0,184.0,525.0,184.0,1.0,grey(90))
+            for i in 0..3 {
+                let x = station_x(i)
+                beam(mut c,x,166.0,x,184.0,1.0,grey(132))
+                beam(mut c,x,184.0,x+0.1,184.0,6.0,grey(210))
+            }
+            let x = start+(end-start)*progress
+            beam(mut c,start,184.0,x,184.0,2.0,accent())
+            target(mut c,x,184.0,10.0)
+        }
+    }
+}
+
+priv fn panel_labels(mut v: ui.View<Action>, z: f32, p: Panel, casing_id: ui.ImageId) {
+    let dim = ink(mut v,13.0*z,grey(184))
+    let white = ink(mut v,17.0*z,grey(243))
+    let red = ink(mut v,17.0*z,accent())
+    if (p.kind is .Temperature) || (p.kind is .Rule) {
+        let zero: f32 = if p.kind is .Temperature { 315.0 } else { 188.0 }
+        v.col("origin",ui.Box { pad: ui.Insets { left: (zero-4.0)*z, top: 139.0*z } }) { mut v =>
+            v.text("zero","0",dim)
+        }
+    }
+    let boxed = (p.kind is .Badge) || (p.kind is .File) || (p.kind is .Transfer)
+    v.row("stations",ui.Box { h: .Fixed(220.0*z) }) { mut v =>
+        for i in 0..3 {
+            v.col("station$i",ui.Box { w: .Fixed(210.0*z), align: .Center, pad: ui.Insets { top: 9.0*z } }) { mut v =>
+                v.text("heading",p.names[i],dim)
+                if (p.kind is .Ledger) && i == 0 {
+                    v.spacer("space",.Hug,.Fixed(11.0*z))
+                    for j in 0..p.rows.len() {
+                        v.text_box("line$j",p.rows[j].replace(" ","·"),.Hug,.Fixed(23.0*z),if j == p.from.to_u64() { red } else { dim })
+                    }
+                } else {
+                    let hot = if boxed { i == 2 || p.values[i] == "moved" } else { i == 1 }
+                    if boxed {
+                        v.spacer("space",.Hug,.Fixed(34.0*z))
+                        v.stack("case",ui.Box { w: .Fixed(190.0*z), h: .Fixed(102.0*z) }) { mut v =>
+                            if !casing_id.is_none() { v.image("rim",ui.Size { w: 190.0*z, h: 102.0*z },casing_id) }
+                            v.col("screen",ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                                v.text("label",p.values[i],if hot { red } else { white })
+                            }
+                        }
+                    } else {
+                        v.spacer("space",.Hug,.Fixed(if p.kind is .Ledger { 75.0*z } else { 155.0*z }))
+                        v.text("label",p.values[i],if hot { red } else { white })
+                    }
+                }
+            }
+        }
+    }
+}

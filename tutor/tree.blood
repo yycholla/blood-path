@@ -1,0 +1,148 @@
+namespace tutor
+
+priv fn usage() -> str {
+    "Bloodpath\n\n  learn                         open the terminal tutor\n  learn ui                      open the desktop home page\n  learn advent [DAY]            open Advent of Code in the desktop\n  learn advent terminal         open Advent of Code in the terminal\n  learn advent login            replace the saved Advent of Code cookie\n  learn timeline                open the skill timeline\n  learn audit [--output json]   check curriculum coverage\n  learn tree [TAG ...]          trace tags in lesson order (default: all)\n  learn tree --deps [TAG ...]   follow prerequisites back to their teachers\n\n  --output json  export graph data\n  --list      compact vertical view\n  --all       show every tag\n  --no-color  disable terminal colors (also honors NO_COLOR)\n  -h, --help  show this help\n\nExamples\n  ./learn tree loops parsing\n  ./learn tree '#strings'\n  ./learn tree --deps aggregation\n"
+}
+
+priv fn add_tags(mut out: Vec<str>, names: [str]) {
+    for name in names {
+        if !out.contains(name) { out.push(name.clone()) }
+    }
+}
+
+priv fn all_tags(items: [Lesson]) -> Vec<str> {
+    let out: Vec<str> = []
+    for item in items {
+        add_tags(mut out, item.spec.knowledge.teaches)
+        add_tags(mut out, item.spec.knowledge.r#requires)
+        add_tags(mut out, item.spec.knowledge.expands)
+        add_tags(mut out, item.spec.knowledge.utilizes)
+        add_tags(mut out, item.spec.knowledge.assesses)
+    }
+    out
+}
+
+priv fn select_tags(args: [str], available: Vec<str>) -> Vec<str> fails { Invalid } {
+    let out: Vec<str> = []
+    let all = false
+    for arg in args {
+        if arg == "--all" { all = true; continue }
+        if arg == "--deps" || arg == "--no-color" { continue }
+        if arg.starts_with("-") { fail Invalid { message: "Unknown option $arg. Try ./learn tree --help" } }
+        let tag = if arg.starts_with("#") { arg.clone() } else { "#$arg" }
+        if !available.contains(tag) {
+            fail Invalid { message: "Unknown tag $tag. Available tags\n${std.text.join(available, " ")}" }
+        }
+        if !out.contains(tag) { out.push(move tag) }
+    }
+    if all && !out.is_empty() { fail Invalid { message: "Choose --all or individual tags." } }
+    if out.is_empty() { available.clone() } else { out }
+}
+
+priv fn roles(k: Knowledge, tag: str, deps: bool) -> str {
+    let labels: Vec<str> = []
+    if k.teaches.contains(tag) { labels.push("teaches") }
+    if !deps && k.r#requires.contains(tag) { labels.push("requires") }
+    if !deps && k.expands.contains(tag) { labels.push("expands") }
+    if !deps && k.utilizes.contains(tag) { labels.push("utilizes") }
+    if !deps && k.assesses.contains(tag) { labels.push("assesses") }
+    std.text.join(labels, " + ")
+}
+
+priv struct TreeStyle { priv red: str, priv dim: str, priv reset: str }
+
+priv fn style(color: bool) -> TreeStyle {
+    if color { return TreeStyle { red: "\x1b[1;38;2;255;71;99m", dim: "\x1b[2m", reset: "\x1b[0m" } }
+    TreeStyle { red: "", dim: "", reset: "" }
+}
+
+priv fn branch(last: bool) -> str { if last { "└─ " } else { "├─ " } }
+priv fn indent(last: bool) -> str { if last { "   " } else { "│  " } }
+
+priv fn trace_tree(items: [Lesson], state: Progress, known: Vec<str>, tag: str, deps: bool,
+              prefix: str, paint: TreeStyle, mut seen: Vec<str>, mut out: str) {
+    let earned = if known.contains(tag) { " ✓ learned" } else { "" }
+    out.push("${paint.red}$tag${paint.reset}$earned")
+    if seen.contains(tag) { out.push("  ↩ see above\n"); return }
+    seen.push(tag.clone())
+    out.push("\n")
+    let hits: Vec<u64> = []
+    for i in 0..items.len() {
+        if !roles(items[i].spec.knowledge, tag, deps).is_empty() { hits.push(i) }
+    }
+    if hits.is_empty() { out.push("${prefix}└─ No teaching lesson\n") }
+    for j in 0..hits.len() {
+        let i = hits[j]
+        let item = items[i]
+        let last = j + 1 == hits.len()
+        let label = roles(item.spec.knowledge, tag, deps)
+        let status = if passed(state, item.relative) { "✓" } else { "○" }
+        let number = if i < 9 { "0${i+1}" } else { "${i+1}" }
+        out.push("$prefix${branch(last)}$status $number  ${item.group} / ${item.spec.title}  ${paint.dim}$label${paint.reset}\n")
+        if deps {
+            let pad = "$prefix${indent(last)}"
+            let required = item.spec.knowledge.r#requires
+            for n in 0..required.len() {
+                let end = n + 1 == required.len()
+                out.push("$pad${branch(end)}")
+                trace_tree(items, state, known, required[n], true, "$pad${indent(end)}", paint, mut seen, mut out)
+            }
+        }
+    }
+}
+
+priv fn tree(title: str, items: [Lesson], state: Progress, args: [str], color: bool, width: u64) -> str fails { Invalid } {
+    let filters: Vec<str> = []
+    let json = false
+    let list = false
+    let i: u64 = 0
+    while i < args.len() {
+        let arg = args[i]
+        if arg == "--output" {
+            i += 1
+            if i >= args.len() || args[i] != "json" { fail Invalid { message: "Expected --output json" } }
+            json = true
+        } else if arg == "--list" { list = true }
+        else { filters.push(arg.clone()) }
+        i += 1
+    }
+    let chosen = select_tags(filters, all_tags(items))?
+    let known = learned(items, state)
+    let deps = false
+    for arg in args { if arg == "--deps" { deps = true } }
+    let mode = if deps { "prerequisites" } else { "tag paths" }
+    let paint = style(color)
+    let out = "${paint.red}◆${paint.reset} $title  /  $mode  ·  ${chosen.len()} selected\n${paint.dim}  ○ open   ✓ passed   numbers match the tutor${paint.reset}\n"
+    if json || !list {
+        let g = graph(title, items, state, chosen, deps)
+        if json { return "${std.json.encode(g)}\n" }
+        for tag in g.tags {
+            out.push("\n")
+            out.push(diagram(g, tag, width, color))
+        }
+        return out
+    }
+    let seen: Vec<str> = []
+    for tag in chosen {
+        out.push("\n")
+        trace_tree(items, state, known, tag, deps, "", paint, mut seen, mut out)
+    }
+    out
+}
+
+test "tree filters accept bare and quoted tags and reject conflicting choices" {
+    let available: Vec<str> = ["#loops", "#parsing"]
+    assert select_tags([], available)? == available
+    assert select_tags(["--all"], available)? == available
+    assert select_tags(["parsing", "#parsing", "loops"], available)? == ["#parsing", "#loops"]
+    assert (try select_tags(["--all", "loops"], available)).is_err()
+    assert (try select_tags(["missing"], available)).is_err()
+    assert (try select_tags(["--unknown"], available)).is_err()
+}
+
+test "tag roles preserve both required and expanded relationships" {
+    let k = Knowledge { r#requires: ["#a"], teaches: ["#b"], expands: ["#a"] }
+    assert roles(k, "#a", false) == "requires + expands"
+    assert roles(k, "#a", true) == ""
+    assert roles(k, "#b", true) == "teaches"
+}

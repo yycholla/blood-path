@@ -1,0 +1,193 @@
+namespace tutor
+
+// The page that ./learn ui opens on: where you left off, one card for each
+// module and the Advent of Code workspace.
+
+/// Where to go when the current workspace closes. An empty mode means home.
+priv struct Route { priv mode: str = "", priv target: str = "", priv login: bool = false }
+
+priv struct AdventSummary {
+    priv ready: bool = false
+    priv title: str = "Advent of Code"
+    priv next: str = ""
+    priv days: Vec<u64> = []
+    priv stars: Vec<u64> = []
+}
+
+// Advent keeps its own course root and progress. A missing or damaged one
+// must not stop the course from opening.
+priv fn advent_summary(root: str) -> AdventSummary needs { std.sys.Fs } {
+    let base = if root.ends_with("/advent") { root.clone() } else { "$root/advent" }
+    if !(std.sys.Fs.exists("$base/course.toml") ?? false) { return AdventSummary {} }
+    let course = config<Course>("$base/course.toml") catch { Invalid { .. } => return AdventSummary {} }
+    let items = catalog(base,course) catch { Invalid { .. } => return AdventSummary {} }
+    let state = load_progress(base) catch { Invalid { message } => return AdventSummary { ready: true, title: course.title.clone(), next: move message } }
+    let out = AdventSummary { ready: true, title: course.title.clone() }
+    for item in items {
+        let day = advent_day(item.relative)
+        if out.days.is_empty() || out.days[out.days.len()-1] != day { out.days.push(day); out.stars.push(0) }
+        if passed(state,item.relative) { out.stars[out.days.len()-1] += 1 }
+        else if out.next.is_empty() { out.next = "Next: day $day, part ${if item.relative.ends_with("part2") { 2u64 } else { 1u64 }}" }
+    }
+    if out.next.is_empty() { out.next = "Every star collected." }
+    move out
+}
+
+@derive(Copy)
+priv struct ModuleState { priv first: u64, priv end: u64, priv done: u64, priv target: u64 }
+
+// Resume at the first unfinished lesson. A finished module opens at its start.
+priv fn module_state(items: Vec<Lesson>, progress: Progress, first: u64) -> ModuleState {
+    let end = module_end(items,first)
+    let done: u64 = 0
+    let target = end
+    for i in first..end {
+        if passed(progress,items[i].relative) { done += 1 } else if target == end { target = i }
+    }
+    ModuleState { first, end, done, target: if target == end { first } else { target } }
+}
+
+priv fn go_home(mut s: Desk) needs { std.sys.Fs } {
+    s.home = true
+    s.menu = false
+    s.timeline = false
+    s.advent = advent_summary(s.root)
+}
+
+// Continue with the open lesson until it passes, then with the suggestion.
+priv fn resume_lesson(s: Desk) -> u64 {
+    if passed(s.progress,s.items[s.idx].relative) { recommend(s.items,s.progress) } else { s.idx }
+}
+
+// Cards lie flat until the pointer finds one.
+priv fn card_style(mut v: ui.View<Action>, hot: bool) -> ui.StyleId {
+    v.style(ui.Style { bg: .Some(grey(12)), border: .Some(if hot { accent() } else { grey(38) }), border_w: 1.0 })
+}
+
+priv fn continue_strip(s: Desk, mut v: ui.View<Action>) {
+    let i = resume_lesson(s)
+    let item = s.items[i]
+    let done: u64 = 0
+    for row in s.items { if passed(s.progress,row.relative) { done += 1 } }
+    let all = done == s.items.len()
+    let started = done > 0 || source(s) != s.saved
+    v.row("continue",ui.Box { h: .Fixed(88.0), align: .Center, gap: 22.0, pad: ui.Insets { bottom: 8.0 } }) { mut v =>
+        v.col("where",ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+            v.text("label",if all { "COURSE COMPLETE" } else if started { "CONTINUE" } else { "START HERE" },ink(mut v,13.0,accent()))
+            v.text_box("title",std.text.upper(item.spec.title),.Fill,.Hug,heading(mut v,27.0))
+            v.text_box("detail","Lesson ${i+1}  /  ${item.group}  /  ${item.spec.estimated_minutes} min",.Fill,.Hug,ink(mut v,13.0,grey(159)))
+        }
+        if v.width() >= 1150.0 { print_progress(mut v,s.print,"course",300.0,done.to_f32()/s.items.len().to_f32()) }
+        print_stamp(mut v,s.print,"go",if all { "Review lesson →" } else if started { "Continue lesson →" } else { "Start lesson →" },14.0)
+        v.on_click(.Open(i))
+    }
+}
+
+priv fn module_card(s: Desk, mut v: ui.View<Action>, n: u64, m: ModuleState, width: f32, height: f32) {
+    let item = s.items[m.first]
+    let id = ui.key("desk").child("home").child("grid${n/3}").child("card$n")
+    let hot = v.hover_within(id)
+    // The plate keeps its proportions and gives way to the text on small cards.
+    let z = std.num.min((height-2.0)/ART_H.to_f32(),width*0.56/ART_W.to_f32())
+    let size = ui.Size { w: ART_W.to_f32()*z, h: ART_H.to_f32()*z }
+    let count = m.end-m.first
+    let complete = m.done == count
+    v.stack("card$n",ui.Box { w: .Fixed(width), h: .Fixed(height), style: card_style(mut v,hot) }) { mut v =>
+        v.row("art",ui.Box { w: .Fill, h: .Fill, align: .End, justify: .End, pad: ui.Insets.all(1.0) }) { mut v =>
+            if n < s.art.len() { v.image("plate",size,s.art[n]) }
+        }
+        v.col("copy",ui.Box { w: .Fixed(std.num.max(136.0,width-size.w+16.0*z)), h: .Fill, gap: 7.0, pad: ui.Insets { left: 16.0, right: 0.0, top: 14.0, bottom: 11.0 } }) { mut v =>
+            v.text("count",if complete { "0${n+1}  COMPLETE" } else { "0${n+1}  ${m.done} / $count" },ink(mut v,12.0,if m.done > 0 { accent() } else { grey(150) }))
+            v.text_box("title",item.group,.Fill,.Hug,heading(mut v,19.0))
+            v.text_box("about",item.description,.Fill,.Hug,ink(mut v,12.0,grey(170)))
+            v.space()
+            v.row("lessons",ui.Box { h: .Fixed(18.0), align: .Center }) { mut v =>
+                for i in m.first..m.end {
+                    let ok = passed(s.progress,s.items[i].relative)
+                    let next = i == m.target && !complete && m.done > 0
+                    let star = if next { s.print.pearl } else if ok { s.print.point } else { s.print.faint }
+                    v.row("star$i",ui.Box { w: .Fixed(17.0), h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                        let d: f32 = if ok || next { 18.0 } else { 12.0 }
+                        if star.is_none() { v.rect("dot",ui.Box { w: .Fixed(4.0), h: .Fixed(4.0), style: v.style(ui.Style { bg: .Some(if ok { accent() } else { grey(120) }) }) }) }
+                        else { v.image("dot",ui.Size { w: d, h: d },star) }
+                    }
+                }
+            }
+        }
+    }
+    v.describe(0u8,"${item.group}, ${m.done} of $count lessons passed. Open ${s.items[m.target].spec.title}")
+    v.on_click(.Open(m.target))
+}
+
+priv fn advent_card(s: Desk, mut v: ui.View<Action>, width: f32) {
+    let id = ui.key("desk").child("home").child("advent")
+    let hot = v.hover_within(id)
+    let a = s.advent
+    let total: u64 = 0
+    for n in a.stars { total += n }
+    v.stack("advent",ui.Box { w: .Fixed(width), h: .Fixed(STRIP_H.to_f32()+2.0), style: card_style(mut v,hot) }) { mut v =>
+        v.row("art",ui.Box { w: .Fill, h: .Fill, justify: .End, pad: ui.Insets.all(1.0) }) { mut v =>
+            if !s.workshop.is_none() { v.image("scene",ui.Size { w: 630.0, h: STRIP_H.to_f32() },s.workshop) }
+        }
+        v.col("copy",ui.Box { w: .Fixed(std.num.max(310.0,width-630.0)), h: .Fill, gap: 8.0, pad: ui.Insets { left: 16.0, right: 0.0, top: 14.0, bottom: 11.0 } }) { mut v =>
+            v.text("count",if a.ready { "$total / ${a.days.len()*2} STARS" } else { "WINTER WORKSPACE" },ink(mut v,12.0,if total > 0 { accent() } else { grey(150) }))
+            v.text("title",std.text.upper(a.title),heading(mut v,23.0))
+            v.text_box("about",if a.ready { a.next } else { "Bring in your puzzles, examples and inputs. Sign in once." },.Fill,.Hug,ink(mut v,13.0,grey(170)))
+            v.space()
+            if a.ready {
+                v.row("days",ui.Box { h: .Fixed(24.0), align: .Center }) { mut v =>
+                    for i in 0..a.days.len() {
+                        let star = if a.stars[i] == 2 { s.flakes.point } else if a.stars[i] == 1 { s.flakes.pearl } else { s.flakes.faint }
+                        let near = v.hover_within(id.child("copy").child("days").child("day$i"))
+                        v.row("day$i",ui.Box { w: .Fixed(22.0), h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                            if star.is_none() || near { v.text("number","${a.days[i]}",ink(mut v,12.0,if near { accent() } else { grey(170) })) }
+                            else { v.image("flake",ui.Size { w: 21.0, h: 21.0 },star) }
+                        }
+                        v.describe(0u8,"Day ${a.days[i]}, ${a.stars[i]} of 2 stars")
+                        v.on_click(.Advent(a.days[i]))
+                    }
+                }
+            }
+        }
+    }
+    v.describe(0u8,"${a.title}, $total stars")
+    v.on_click(.Advent(0))
+}
+
+priv fn home_view(s: Desk, mut v: ui.View<Action>) {
+    let edge = gutter(v.width())
+    let width = v.width()-2.0*edge
+    let gap: f32 = 12.0
+    let card = (width-2.0*gap)/3.0
+    // Fill the window when there is room. Otherwise the page scrolls.
+    let spare = v.height()-68.0-88.0-(STRIP_H.to_f32()+2.0)-5.0*gap-22.0
+    let height = std.num.clamp(spare/3.0,if card < 360.0 { 172.0f32 } else { 150.0f32 },230.0)
+    v.scroll("home",ui.Box { h: .Fill, gap, pad: ui.Insets { left: edge, right: edge, top: 4.0, bottom: 18.0 } }) { mut v =>
+        continue_strip(s,mut v)
+        let modules: Vec<ModuleState> = []
+        let first: u64 = 0
+        while first < s.items.len() {
+            let m = module_state(s.items,s.progress,first)
+            modules.push(m)
+            first = m.end
+        }
+        for r in 0..(modules.len()+2)/3 {
+            v.row("grid$r",ui.Box { gap }) { mut v =>
+                for n in r*3..std.num.min(modules.len(),r*3+3) { module_card(s,mut v,n,modules[n],card,height) }
+            }
+        }
+        advent_card(s,mut v,width)
+    }
+}
+
+// Images belong to the window, so make them once for each workspace.
+priv fn home_kit(mut s: Desk, mut window: ui.Window) needs { ui.WindowHost } {
+    let first: u64 = 0
+    while first < s.items.len() {
+        s.art.push(window.upload_image(plate_pixels(module_plate(module_path(s.items[first]))),ART_W,ART_H))
+        first = module_end(s.items,first)
+    }
+    s.workshop = window.upload_image(workshop_pixels(),630,STRIP_H)
+    s.flakes = s.print.clone()
+    frost_kit(mut s.flakes,mut window)
+}

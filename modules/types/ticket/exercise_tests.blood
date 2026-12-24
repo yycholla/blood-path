@@ -1,0 +1,8 @@
+namespace lab
+
+test "Repair the trip ticket" {
+    assert ticket(1, 5) == "Trip: 65 min"
+    assert ticket(1, 9) == "Trip: 69 min"
+    assert ticket(0, 9) == "Trip: 9 min"
+    assert ticket(2, 0) == "Trip: 120 min"
+}

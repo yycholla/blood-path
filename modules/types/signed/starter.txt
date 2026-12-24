@@ -1,0 +1,6 @@
+namespace lab
+
+pub fn change(before: i64, after: i64) -> i64 {
+    // Your code here
+    0
+}

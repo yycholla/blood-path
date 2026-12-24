@@ -1,0 +1,11 @@
+namespace lab
+
+test "Coordinates" {
+    let a = Point { x: 2, y: 10 }
+    let b = Point { x: 9, y: 6 }
+    assert rise(a, b) == -4
+    assert rise(b, a) == 4
+    assert rise(a, a) == 0
+    assert rise(a, Point { x: 9, y: 10 }) == 0
+    assert rise(Point { x: 2, y: -3 }, a) == 13
+}

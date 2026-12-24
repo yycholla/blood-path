@@ -1,0 +1,222 @@
+namespace tutor
+
+@derive(std.Json)
+priv struct Node {
+    priv id: str
+    priv number: u64
+    priv module: str
+    priv kind: str
+    priv title: str
+    priv passed: bool
+}
+
+@derive(std.Json)
+priv struct Link {
+    priv tag: str
+    priv lesson: str
+    priv role: str
+}
+
+@derive(std.Json)
+priv struct Graph {
+    priv version: u64
+    priv course: str
+    priv mode: str
+    priv selected: Vec<str>
+    priv tags: Vec<str>
+    priv learned: Vec<str>
+    priv demonstrated: Vec<str>
+    priv lessons: Vec<Node>
+    priv edges: Vec<Link>
+}
+
+// Expand each prerequisite once, even when several paths share a teacher.
+priv fn graph(title: str, items: [Lesson], state: Progress, chosen: Vec<str>, deps: bool) -> Graph {
+    let tags = chosen.clone()
+    let known = learned(items, state)
+    let earned: Vec<str> = []
+    let edges: Vec<Link> = []
+    let nodes: Vec<Node> = []
+    let cursor: u64 = 0
+    while cursor < tags.len() {
+        let tag = tags[cursor].clone()
+        if known.contains(tag) { earned.push(tag.clone()) }
+        if deps {
+            for item in items {
+                let k = item.spec.knowledge
+                if k.teaches.contains(tag) { add_tags(mut tags, k.r#requires) }
+            }
+        }
+        cursor += 1
+    }
+    for i in 0..items.len() {
+        let item = items[i]
+        let k = item.spec.knowledge
+        let before = edges.len()
+        let needed = !deps
+        for output in k.teaches {
+            if tags.contains(output) { needed = true }
+        }
+        if !needed { continue }
+        for tag in tags {
+            let teacher = k.teaches.contains(tag)
+            if teacher { edges.push(Link { tag: tag.clone(), lesson: item.relative.clone(), role: "teaches" }) }
+            if k.r#requires.contains(tag) {
+                edges.push(Link { tag: tag.clone(), lesson: item.relative.clone(), role: "requires" })
+            }
+            if !deps && k.utilizes.contains(tag) {
+                edges.push(Link { tag: tag.clone(), lesson: item.relative.clone(), role: "utilizes" })
+            }
+            if !deps && k.assesses.contains(tag) {
+                edges.push(Link { tag: tag.clone(), lesson: item.relative.clone(), role: "assesses" })
+            }
+            if !deps && k.expands.contains(tag) {
+                edges.push(Link { tag: tag.clone(), lesson: item.relative.clone(), role: "expands" })
+            }
+        }
+        if edges.len() > before {
+            nodes.push(Node { id: item.relative.clone(), number: i + 1, module: item.group.clone(), kind: item.spec.r#type.clone(), title: item.spec.title.clone(), passed: passed(state, item.relative) })
+        }
+    }
+    let proof: Vec<str> = []
+    for skill in demonstrated(items, state) {
+        if tags.contains(skill) { proof.push(skill.clone()) }
+    }
+    Graph { demonstrated: move proof, version: 1, course: title.clone(), mode: if deps { "prerequisites" } else { "paths" },
+        selected: chosen.clone(), tags: move tags, learned: move earned, lessons: move nodes, edges: move edges }
+}
+
+priv fn columns() -> u64 needs { std.sys.Host } {
+    let fallback = std.num.parse_u64(std.sys.Env.var("COLUMNS") ?? "") ?? 100
+    if !std.sys.Stdio.is_tty(1) { return fallback }
+    let fd = std.os.from_raw(1)
+    let width = std.sys.Tty.winsize(fd) catch { std.sys.IoError { .. } => std.sys.Winsize { cols: 0, rows: 0, x_pixels: 0, y_pixels: 0 } }
+    let _ = std.os.into_raw(move fd)
+    if width.cols == 0 { fallback } else { width.cols.to_u64() }
+}
+
+priv fn spaces(n: u64) -> str {
+    let s = ""
+    for _ in 0..n { s.push(" ") }
+    s
+}
+
+// A braille cell holds two columns of four dots. Sample a smoothstep
+// curve in dot coordinates so each arrow levels out beside its label.
+priv fn wire(width: u64, height: u64, count: u64, inward: bool) -> Vec<str> {
+    let rows: Vec<str> = []
+    if count == 1 {
+        let line = ""
+        for _ in 1..width { line.push("─") }
+        for row in 0..height { rows.push(if row == height/2 { "$line›" } else { spaces(width) }) }
+        return rows
+    }
+    let bits: [u64; 8] = [1, 2, 4, 64, 8, 16, 32, 128]
+    let span = (width - 1) * 2 - 1
+    let center = height / 2
+    let first = center + 1 - count
+    let dots = Vec.filled<u64>(height * width, 0)
+    for j in 0..count {
+        let a = (first + 2 * j) * 4 + 2
+        let b = center * 4 + 2
+        let steps = span * 2 + height * 8
+        for t in 0..=steps {
+            let x = t * span / steps
+            let scale = steps * steps * steps
+            let mix = t * t * (3 * steps - 2 * t)
+            let y = (a * (scale - mix) + b * mix + scale / 2) / scale
+            let col = if inward { x } else { span - x }
+            let at = y / 4 * width + col / 2
+            dots[at] = dots[at] | bits[(col % 2) * 4 + y % 4]
+        }
+    }
+    for row in 0..height {
+        let line = ""
+        for x in 0..width-1 {
+            let mask = dots[row * width + x]
+            if mask == 0 { line.push(" ") }
+            else {
+                let bytes: Vec<u8> = [226, (160 + mask / 64).to_u8(), (128 + mask % 64).to_u8()]
+                line.push(std.text.from_utf8(bytes) ?? " ")
+            }
+        }
+        let tip = if inward { row == center } else { row >= first && row < first + count * 2 && (row - first) % 2 == 0 }
+        line.push(if count > 0 && tip { "›" } else { " " })
+        rows.push(move line)
+    }
+    rows
+}
+
+priv fn label(node: Node) -> str {
+    let mark = if node.passed { "✓" } else { "○" }
+    let n = if node.number < 10 { "0${node.number}" } else { "${node.number}" }
+    "$mark $n  ${node.title}"
+}
+
+priv fn diagram(g: Graph, tag: str, width: u64, color: bool) -> str {
+    let paint = style(color)
+    let fill = if color { "\x1b[48;2;220;31;58;30;1m" } else { "" }
+    let left: Vec<str> = []
+    let right: Vec<str> = []
+    let captions: Vec<str> = []
+    let lw: u64 = 0
+    let rw: u64 = 0
+    for node in g.lessons {
+        let uses: Vec<str> = []
+        for edge in g.edges {
+            if edge.tag != tag || edge.lesson != node.id { continue }
+            if edge.role == "teaches" {
+                let text = label(node)
+                lw = std.num.max(lw, std.text.char_count(text))
+                left.push(move text)
+            } else { uses.push(edge.role.clone()) }
+        }
+        if !uses.is_empty() {
+            let text = label(node)
+            let caption = std.text.join(uses, " + ")
+            rw = std.num.max(rw, std.num.max(std.text.char_count(text), caption.len()))
+            right.push(move text)
+            captions.push(move caption)
+        }
+    }
+    let focus = if g.learned.contains(tag) { " $tag ✓ " } else { " $tag " }
+    let mid = std.text.char_count(focus)
+    let fixed = lw + rw + mid + 6
+    let out = ""
+    if width < fixed + 10 || left.len() > 30 || right.len() > 30 {
+        for name in left { out.push(" $name\n") }
+        out.push("  ╰─› $fill$focus${paint.reset}\n")
+        for i in 0..right.len() {
+            out.push("     ${branch(i+1 == right.len())}${right[i]}\n        ${paint.red}${captions[i]}${paint.reset}\n")
+        }
+        return out
+    }
+    let gap = std.num.min(14u64, (width - fixed) / 2)
+    let height = std.num.max(1u64, std.num.max(left.len(), right.len())) * 2 - 1
+    let center = height / 2
+    let a = wire(gap, height, left.len(), true)
+    let b = wire(gap, height, right.len(), false)
+    let start = center + 1 - left.len()
+    let end = center + 1 - right.len()
+    for row in 0..=height {
+        let l = if row >= start && row < start + left.len()*2 { row - start } else { height+1 }
+        let r = if row >= end && row < end + right.len()*2 { row - end } else { height+1 }
+        let text = if l / 2 < left.len() { if l % 2 == 0 { left[l/2].clone() } else { "teaches" } } else { "" }
+        if right.is_empty() && row == height {
+            out.push(" ${paint.dim}${spaces(lw-text.len())}$text${paint.reset}\n")
+            continue
+        }
+        let blank = if row == height { spaces(gap) } else { a[row].clone() }
+        let pad = spaces(lw - std.num.min(lw, std.text.char_count(text)))
+        out.push(" ${paint.dim}$pad$text $blank${paint.reset} ")
+        if row == center { out.push("$fill$focus${paint.reset}") } else { out.push(spaces(mid)) }
+        if row < height { out.push(" ${paint.red}${b[row]}${paint.reset} ") }
+        else { out.push(spaces(gap + 2)) }
+        if r / 2 < right.len() {
+            if r % 2 == 0 { out.push(right[r/2]) }
+            else { out.push("${paint.red}${captions[r/2]}${paint.reset}") }
+        }
+        out.push("\n")
+    }
+    out
+}

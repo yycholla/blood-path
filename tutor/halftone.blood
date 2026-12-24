@@ -1,0 +1,30 @@
+namespace tutor
+
+// Adapted from anomalyco/blood site/Vacuum.ts and Halftone.ts, MIT.
+// Copyright (c) 2026 Anomaly. See ../assets/Blood-LICENSE.
+priv fn sun(x: f32, y: f32, z: f32) -> f32 { -0.8*x-0.42*y+0.24*z }
+
+priv fn smooth_unit(n: f32) -> f32 {
+    let x = std.num.clamp(n,0.0,1.0)
+    x*x*(3.0-2.0*x)
+}
+
+priv fn bell(x: f32) -> f32 { std.f32.exp(-x*x) }
+
+// Square ink dots with area proportional to illumination. A row is offset
+// by half a pitch. Coordinates are in the scene, independent of body pose.
+priv fn halftone(x: u64, y: u64, light: f32) -> u8 {
+    if light <= 0.0 { return 9 }
+    // Slightly rotate the screen to avoid long horizontal bands when the
+    // 1.6-point pitch is sampled on a one-pixel display.
+    let sy = y*11+x*3
+    let sx = (x+256)*11-y*3
+    let row = (sy+9)/18
+    let col = (sx+9+(row%2)*9)/18
+    let dy = std.f32.abs((sy.to_f32()-row.to_f32()*18.0)/11.4)
+    let dx = std.f32.abs((sx.to_f32()-col.to_f32()*18.0+(row%2).to_f32()*9.0)/11.4)
+    let grain = ((col*7919+row*3137+row*col*149)%127).to_f32()/400.0
+    let radius = 0.74*std.f32.sqrt(std.num.clamp(light*(0.85+grain),0.0,1.3))
+    let ink = std.num.clamp((radius-std.num.max(dx,dy))*2.0+0.5,0.0,1.0)
+    (9.0+ink*235.0*std.num.min(1.0,light*4.0)).to_u8()
+}

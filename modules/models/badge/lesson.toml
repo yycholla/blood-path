@@ -1,0 +1,23 @@
+title = "Make a station badge"
+difficulty = "beginner"
+estimated_minutes = 10
+type = "practice"
+
+[knowledge]
+requires = ["#structs", "#interpolation", "#strings", "#integers", "#bindings"]
+teaches = []
+expands = ["#structs", "#interpolation", "#strings", "#integers", "#bindings"]
+utilizes = ["#strings", "#structs", "#interpolation", "#integers"]
+assesses = ["#interpolation", "#structs"]
+
+[content]
+lesson = "lesson.md"
+hint = "hint.md"
+practice = "practice.md"
+solution = "solution.md"
+
+[exercise]
+source = "exercise.blood"
+tests = "exercise_tests.blood"
+starter = "starter.txt"
+inputs = []

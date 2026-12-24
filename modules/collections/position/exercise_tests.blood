@@ -1,0 +1,9 @@
+namespace lab
+
+test "Locate the first alarm" {
+    assert alarm([]) == .None
+    assert alarm([9, 0]) == .None
+    assert alarm([10, 11]) == .Some(1)
+    assert alarm([-2, 9, 11, 12]) == .Some(3)
+    assert alarm([0, 10]) == .Some(2)
+}

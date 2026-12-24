@@ -1,0 +1,304 @@
+namespace tutor
+
+// The desktop keeps the site's rail and content gutter, but lets the editor
+// consume the full remaining width and keeps the rail user-resizable.
+priv fn gutter(width: f32) -> f32 { std.num.clamp((width-900.0)*0.045,20.0,48.0) }
+priv fn paper() -> ui.Color { grey(8) }
+
+priv fn tab_label(mut v: ui.View<Action>, key: str, label: str, selected: bool, size: f32) {
+    let hot = v.hover_within(v.last_id())
+    let tone = if selected { grey(249) } else if hot { grey(224) } else { grey(159) }
+    v.text(key,label,ink(mut v,size,tone))
+}
+
+// Keep one pair of springs per strip so fast switches retain their velocity.
+priv fn tab_rule(mut v: ui.View<Action>, kit: PrintKit, offset: f32, target: f32) {
+    let motion = ui.motion.Token { enter: ui.motion.Spring { duration: 0.16, bounce: 0.0 }, exit: ui.motion.Spring { duration: 0.16, bounce: 0.0 } }
+    let left = std.num.max(0.0,v.spring("left",offset,motion))
+    let width = std.num.max(1.0,v.spring("width",target,motion))
+    v.row("track",ui.Box { w: .Hug, h: .Fixed(5.0), pad: ui.Insets { left, right: 0.0, top: 0.0, bottom: 0.0 } }) { mut v =>
+        if kit.underline.is_none() {
+            v.rect("rule",ui.Box { w: .Fixed(width), h: .Fixed(5.0), style: v.style(ui.Style { bg: .Some(accent()) }) })
+        } else { v.image("rule",ui.Size { w: width, h: 5.0 },kit.underline) }
+    }
+}
+
+// Who is speaking. The article explains, the task asks and data is quoted.
+@derive(Copy)
+priv enum Voice { Article, Task, Data }
+
+@derive(Copy)
+priv enum Mark { Plain, Code, Strong }
+
+priv struct Phrase { priv text: str, priv mark: Mark }
+
+// Split a laid-out line at **emphasis** and `code`. An unpaired mark is text.
+priv fn spans(line: str) -> Vec<Phrase> {
+    let out: Vec<Phrase> = []
+    let strong = line.split("**")
+    if strong.len()%2 == 0 { out.push(Phrase { text: line.clone(), mark: .Plain }); return out }
+    for i in 0..strong.len() {
+        if strong[i].is_empty() { continue }
+        if i%2 == 1 { out.push(Phrase { text: strong[i].clone(), mark: .Strong }); continue }
+        let code = strong[i].split("`")
+        if code.len()%2 == 0 { out.push(Phrase { text: strong[i].clone(), mark: .Plain }); continue }
+        for k in 0..code.len() {
+            if !code[k].is_empty() { out.push(Phrase { text: code[k].clone(), mark: if k%2 == 1 { .Code } else { .Plain } }) }
+        }
+    }
+    out
+}
+
+priv fn instruction(mut v: ui.View<Action>, kit: PrintKit, key: str, parts: Vec<Phrase>, body: ui.StyleId) {
+    v.row(key,ui.Box { align: .Center }) { mut v =>
+        for i in 0..parts.len() {
+            let text = parts[i].text
+            match parts[i].mark {
+                .Plain => v.text("text$i",text,body)
+                .Code => v.row("code$i",ui.Box { w: .Hug, style: v.style(ui.Style { bg: .Some(grey(40)) }) }) { mut v =>
+                    v.text("word",text,ink(mut v,15.0,grey(248)))
+                }
+                .Strong => {
+                    let width = v.measure_text(text,ui.Font.sized(15.0,ui.FACE_USER))+7.0
+                    v.stack("mark$i",ui.Box { w: .Fixed(width), h: .Fixed(22.0) }) { mut v =>
+                        if kit.stamp.is_none() {
+                            v.rect("fill",ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(accent()) }) })
+                        } else { v.image("ink",ui.Size { w: width, h: 22.0 },kit.stamp) }
+                        v.row("label",ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                            v.text("word",text,ink(mut v,15.0,grey(5)))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn stops_phrase(c: u8) -> bool { c == 33 || c == 44 || c == 46 || c == 58 || c == 59 || c == 63 }
+
+// Names with an underscore, calls and Blood files are code even when the
+// author left them bare. Punctuation around them is not.
+priv fn code_word(word: str, names: Vec<str> = []) -> str {
+    if word.contains("`") || word.contains("*") { return word.clone() }
+    let start: u64 = 0
+    let end = word.len()
+    while start < end && word.byte(start) == 40 { start += 1 }
+    while end > start && stops_phrase(word.byte(end-1)) { end -= 1 }
+    let core = word[start..end]
+    if names.contains(core.clone()) || core.len() > 2 && !core.contains("/") && (core.contains("_") || core.ends_with(".blood") || core.ends_with("()")) {
+        return "${word[0..start]}`$core`${word[end..word.len()]}"
+    }
+    word.clone()
+}
+
+priv fn takes_noun(word: str) -> bool {
+    let nouns: Vec<str> = ["the","a","an","each","your","one","this","The","A","An","Each","Your","One","This"]
+    nouns.contains(word.clone())
+}
+
+// Keep short marked spans together when wrapping prose. Long code breaks
+// between words, with each word still marked.
+priv fn group_words(raw: str, names: Vec<str> = []) -> str {
+    let result = ""
+    for part in spans(raw) {
+        match part.mark {
+            .Plain => {
+                let words = part.text.split(" ")
+                for i in 0..words.len() {
+                    if i > 0 { result.push(" ") }
+                    // "Return the change" is prose. "In change" is the function.
+                    let noun = i > 0 && takes_noun(words[i-1])
+                    result.push(code_word(words[i],if noun { [] } else { names }))
+                }
+            }
+            .Strong => { result.push("**"); result.push(part.text.replace(" ","\x1f")); result.push("**") }
+            .Code => { result.push("`"); result.push(part.text.replace(" ",if part.text.len() <= 24 { "\x1f" } else { "` `" })); result.push("`") }
+        }
+    }
+    move result
+}
+
+// A task says "in stock" and means the function. Name it as code there.
+priv fn function_names(source: str) -> Vec<str> {
+    let names: Vec<str> = []
+    for line in source.lines() {
+        let rest = std.text.strip_prefix(line,"pub fn ") ?? continue
+        let end = rest.find("(") ?? continue
+        names.push(rest[0..end].clone())
+    }
+    names
+}
+
+priv fn cells(text: str) -> u64 {
+    let n: u64 = 0
+    for part in spans(text) { for _ in part.text.chars() { n += 1 } }
+    n
+}
+
+// Rejoin Markdown soft breaks and lay prose out in OpenMono cells. Leave
+// fenced examples, lists, headings and explicit Markdown breaks intact.
+priv fn sheet_lines(text: str, columns: u64, names: Vec<str> = []) -> Vec<str> {
+    let rows: Vec<str> = []
+    let line = ""
+    let fenced = false
+    let bullet = false
+    for raw in text.lines() {
+        let fence = raw.starts_with("```")
+        if fence || fenced || raw.trim().is_empty() || raw.starts_with("#") || raw.starts_with("    ") || raw.starts_with("* ") {
+            if !line.is_empty() { rows.push(move line); line = "" }
+            if fence { fenced = !fenced }
+            rows.push(raw.clone())
+            continue
+        }
+        // List items wrap under their own text.
+        if raw.starts_with("- ") {
+            if !line.is_empty() { rows.push(move line); line = "" }
+            bullet = true
+        } else if line.is_empty() { bullet = false }
+        let grouped = group_words(raw,names)
+        for word in grouped.split(" ") {
+            if word.is_empty() { continue }
+            if !line.is_empty() && cells(line)+1+cells(word) > columns {
+                rows.push(move line)
+                line = if bullet { " " } else { "" }
+            }
+            if !line.is_empty() { line.push(" ") }
+            line.push(word.replace("\x1f"," "))
+        }
+        if raw.ends_with("  ") { rows.push(move line); line = "" }
+    }
+    if !line.is_empty() { rows.push(move line) }
+    move rows
+}
+
+test "sheet prose wraps across source lines while examples retain indentation" {
+    assert sheet_lines("one two\nthree four\n\n## Example\n```blood\n    let n = 1\n```",13) == ["one two three","four","","## Example","```blood","    let n = 1","```"]
+    assert sheet_lines("a  \nb\nc",50) == ["a","b c"]
+}
+
+test "instruction highlights wrap as a phrase" {
+    assert sheet_lines("Use the **three counts**.",14) == ["Use the","**three counts**."]
+}
+
+// Use the editor's token colors, without editable fields or line numbers.
+priv fn article_code(mut v: ui.View<Action>, key: str, doc: Reference, width: f32) {
+    v.col(key,ui.Box { pad: ui.Insets.xy(3.0,6.0), style: v.style(ui.Style { bg: .Some(grey(18)) }) }) { mut v =>
+        for i in 0..doc.lines.len() {
+            let line = doc.lines[i]
+            if v.measure_text(line,ui.Font.sized(15.0,ui.FACE_USER)) <= width {
+                v.stack("snippet$i",ui.Box { h: .Fixed(26.0) }) { mut v =>
+                    paint_tokens(mut v,line,doc.syntax,doc.offsets[i])
+                }
+            } else { v.text_box("long$i",line,.Fill,.Hug,ink(mut v,14.0,grey(230))) }
+        }
+    }
+}
+
+// The first example belongs to the article. A task's own examples follow them.
+priv fn lesson_text(s: Desk, mut v: ui.View<Action>, text: str, width: f32, voice: Voice) {
+    let task = voice is .Task
+    let body = ink(mut v,15.0,if task { grey(240) } else { grey(192) })
+    let cell = std.num.max(1.0,v.measure_text("0000000000",ui.Font.sized(15.0,ui.FACE_USER))/10.0)
+    let columns = std.num.min(68u64,((width-9.0)/cell).to_u64())
+    if voice is .Data {
+        let quiet = ink(mut v,14.0,grey(214))
+        v.col("data",ui.Box { gap: 2.0, pad: ui.Insets.xy(10.0,8.0), style: v.style(ui.Style { bg: .Some(grey(18)) }) }) { mut v =>
+            let lines = text.lines()
+            for j in 0..lines.len() { v.text_box("raw$j",lines[j],.Fill,.Hug,quiet) }
+        }
+        return
+    }
+    let lines = sheet_lines(text,columns,if task { function_names(s.saved) } else { [] })
+    let example = if task { s.article_blocks } else { 0u64 }
+    let size: f32 = if s.reading { 20.0 } else { 17.0 }
+    let inside = false
+    for j in 0..lines.len() {
+        let line = lines[j]
+        if line.starts_with("```") {
+            if !inside && (s.reading || s.tab == 0) && example < s.examples.len() {
+                article_code(mut v,"example$example",s.examples[example],width-30.0)
+                example += 1
+                inside = true
+            } else { inside = false }
+            continue
+        }
+        if inside { continue }
+        if line.is_empty() { v.rect("sp$j", ui.Box { h: .Fixed(6.0) }); continue }
+        if line.starts_with("## ") {
+            let title = std.text.ascii_upper_str(line[3..line.len()].clone())
+            v.row("section$j",ui.Box { gap: 12.0, align: .Center }) { mut v =>
+                v.text("name",title,heading(mut v,size))
+                let room = width-v.measure_text(title,ui.Font.sized(size,ui.FACE_USER+1))-25.0
+                if room > 12.0 { print_wire(mut v,s.print,"wire",room,false) }
+            }
+            continue
+        }
+        let parts = spans(line)
+        if parts.len() == 1 && (parts[0].mark is .Plain) { v.text_box("p$j",line,.Fill,.Hug,body) }
+        else { instruction(mut v,s.print,"p$j",parts,body) }
+    }
+}
+
+// The task keeps its place while the article scrolls beneath it. With no
+// article it is part of the page and scrolls with the rest.
+priv fn task_card(s: Desk, mut v: ui.View<Action>, width: f32) {
+    let text = s.pages[0]
+    let words = if text.starts_with("## Your turn") { text[12..text.len()].trim() } else { text.trim() }
+    let limit = std.num.max(150.0,v.height()*0.4)
+    if s.article.is_empty() {
+        v.row("task",ui.Box { h: .Hug, style: v.style(ui.Style { bg: .Some(grey(19)) }) }) { mut v =>
+            v.rect("edge",ui.Box { w: .Fixed(4.0), h: .Fill, style: v.style(ui.Style { bg: .Some(accent()) }) })
+            v.col("copy",ui.Box { w: .Fill, h: .Hug, gap: 7.0, pad: ui.Insets.xy(14.0,13.0) }) { mut v =>
+                v.text("label","YOUR TASK",ink(mut v,13.0,accent()))
+                lesson_text(s,mut v,words,width-32.0,.Task)
+            }
+        }
+        return
+    }
+    v.row("task",ui.Box { h: .Hug, max_h: limit, style: v.style(ui.Style { bg: .Some(grey(19)) }) }) { mut v =>
+        v.rect("edge",ui.Box { w: .Fixed(4.0), h: .Fill, style: v.style(ui.Style { bg: .Some(accent()) }) })
+        v.scroll("copy${s.idx}",ui.Box { w: .Fill, h: .Hug, max_h: limit, gap: 7.0, pad: ui.Insets.xy(14.0,13.0) }) { mut v =>
+            v.text("label","YOUR TASK",ink(mut v,13.0,accent()))
+            lesson_text(s,mut v,words,width-32.0,.Task)
+        }
+    }
+}
+
+priv fn reader(s: Desk, mut v: ui.View<Action>) {
+    let item = s.items[s.idx]
+    let width = std.num.min(680.0,v.width()-80.0)
+    v.row("reader",ui.Box { h: .Fill, justify: .Center, pad: ui.Insets.xy(0.0,25.0) }) { mut v =>
+        v.col("article",ui.Box { w: .Fixed(width), h: .Fill, gap: 18.0 }) { mut v =>
+            v.row("meta",ui.Box { gap: 14.0, align: .Center }) { mut v =>
+                let number = if s.idx < 9 { "0${s.idx+1}" } else { "${s.idx+1}" }
+                v.text("number",advent_label(item.relative) ?? "LESSON $number",ink(mut v,13.0,accent()))
+                v.text("group","/  ${item.group}  /  ${item.spec.estimated_minutes} min",ink(mut v,13.0,grey(166)))
+            }
+            v.text_box("title",std.text.upper(item.spec.title),.Fill,.Hug,heading(mut v,32.0))
+            v.scroll("copy${s.idx}",ui.Box { h: .Fill, gap: 9.0 }) { mut v =>
+                if advent_day(item.relative) > 0 { winter_banner(s,mut v,width) }
+                lesson_text(s,mut v,s.article,width,.Article)
+            }
+            v.row("footer",ui.Box { align: .Center }) { mut v =>
+                if s.idx > 0 { action(mut v,s.print,"back","← Previous lesson",false,.Open(s.idx-1)) }
+                v.space()
+                action(mut v,s.print,"start",if source(s) != s.saved || passed(s.progress,item.relative) { "Resume exercise →" } else { "Start exercise →" },true,.Reading(false))
+            }
+        }
+    }
+}
+
+test "code words, spans and list items keep their marks when lines wrap" {
+    assert code_word("per_box.") == "`per_box`." && code_word("(solve()") == "(`solve()`"
+    assert code_word("exercise.blood,") == "`exercise.blood`," && code_word("adventofcode.com/2026") == "adventofcode.com/2026"
+    assert code_word("plain") == "plain" && code_word("Zoë?") == "Zoë?"
+    assert function_names("namespace lab\npub fn stock() -> u64 {\n") == ["stock"]
+    assert sheet_lines("In stock, keep stocks",40,["stock"]) == ["In `stock`, keep stocks"]
+    assert sheet_lines("In stock, count the stock",40,["stock"]) == ["In `stock`, count the stock"]
+    let parts = spans("Edit `solve` and **Run tests**.")
+    assert parts.len() == 5 && (parts[1].mark is .Code) && parts[1].text == "solve" && (parts[3].mark is .Strong)
+    assert spans("a ` b").len() == 1 && spans("a ** b").len() == 1
+    assert sheet_lines("Try `a b` now",9) == ["Try `a b`","now"]
+    assert sheet_lines("- one two three\n- four",9) == ["- one two","  three","- four"]
+    assert cells("**ab** `c`") == 4
+}

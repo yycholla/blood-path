@@ -1,0 +1,168 @@
+namespace tutor
+
+priv fn timeline_mark(k: Knowledge, tag: str) -> str {
+    if k.teaches.contains(tag) { return "T" }
+    if k.assesses.contains(tag) { return "A" }
+    if k.expands.contains(tag) { return "+" }
+    if k.utilizes.contains(tag) { return "•" }
+    if k.r#requires.contains(tag) { return "r" }
+    ""
+}
+
+priv fn timeline_color(mark: str) -> ui.Color {
+    if mark == "T" { return accent() }
+    if mark == "A" { return ui.Color.srgb(102,222,182,1.0) }
+    if mark == "+" { return ui.Color.srgb(149,185,253,1.0) }
+    if mark == "r" { return grey(182) }
+    grey(245)
+}
+
+priv fn skill_point(mut v: ui.View<Action>, kit: PrintKit, mark: str, hot: bool, limit: f32) {
+    let star = if hot { kit.beacon } else if mark == "T" { kit.point } else if mark == "A" { kit.assessment } else if mark == "•" { kit.pearl } else { ui.ImageId.none() }
+    if star.is_none() {
+        v.row("glyph",ui.Box { w: .Fixed(12.0), h: .Fixed(16.0), align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(paper()) }) }) { mut v =>
+            v.text("role",mark,ink(mut v,14.0,timeline_color(mark)))
+        }
+    } else {
+        let size = std.num.min(limit,if hot { 27.0 } else if mark == "•" { 12.0 } else { 21.0 })
+        v.image("star",ui.Size { w: size, h: size },star)
+    }
+}
+
+priv fn skill_line(s: Desk, tag: str, step: f32, mut v: ui.View<Action>) {
+    let active = s.skill == tag
+    let row = ui.key("desk").child("timeline").child("track${s.filter}").child("row$tag")
+    let lit = active || v.hover_within(row)
+    let label = ink(mut v,13.0,if lit { accent() } else { grey(222) })
+    let bg = if active { ui.Color.srgb(34,13,18,1.0) } else if lit { grey(24) } else { paper() }
+    v.row("row$tag",ui.Box { h: .Fixed(31.0), align: .Center, style: v.style(ui.Style { bg: .Some(bg) }) }) { mut v =>
+        v.text_box("tag",tag,.Fixed(164.0),.Hug,label)
+        let status = if s.proof.contains(tag) { "A" } else if s.known.contains(tag) { "L" } else { "·" }
+        v.text_box("status",status,.Fixed(28.0),.Hug,ink(mut v,13.0,timeline_color(status)))
+        v.stack("chart",ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.row("rails",ui.Box { h: .Fill, align: .Center }) { mut v =>
+                let last = s.items.len()
+                for i in 0..s.items.len() {
+                    let mark = timeline_mark(s.items[i].spec.knowledge,tag)
+                    if mark.is_empty() { continue }
+                    if last == s.items.len() {
+                        v.rect("lead",ui.Box { w: .Fixed(step*(i.to_f32()+0.5)) })
+                    } else {
+                        print_trail(mut v,s.print,"link$i",step*(i-last).to_f32(),i-last>10,lit || mark == "A")
+                    }
+                    last = i
+                }
+            }
+            v.row("nodes",ui.Box { h: .Fill, align: .Center }) { mut v =>
+                let start: u64 = 0
+                for i in 0..s.items.len() {
+                    let item = s.items[i]
+                    let mark = timeline_mark(item.spec.knowledge,tag)
+                    if mark.is_empty() { continue }
+                    if i > start { v.rect("skip$i",ui.Box { w: .Fixed(step*(i-start).to_f32()) }) }
+                    let hot = v.hover_within(row.child("chart").child("nodes").child("point$i"))
+                    v.row("point$i",ui.Box { w: .Fixed(step), h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                        skill_point(mut v,s.print,mark,hot,step)
+                    }
+                    v.describe(0u8,"Lesson ${i+1}, ${item.spec.title}, ${roles(item.spec.knowledge,tag,false)} $tag")
+                    v.on_click(.Open(i))
+                    start = i+1
+                }
+            }
+        }
+    }
+    v.on_click(.Skill(tag.clone()))
+}
+
+priv fn skill_hint(s: Desk, mut v: ui.View<Action>) -> str {
+    let root = ui.key("desk").child("timeline").child("track${s.filter}")
+    for tag in s.tags {
+        let row = root.child("row$tag")
+        if !v.hover_within(row) { continue }
+        let nodes = row.child("chart").child("nodes")
+        for i in 0..s.items.len() {
+            if v.hover_within(nodes.child("point$i")) {
+                let item = s.items[i]
+                return "${i+1}  /  ${item.spec.title}    ·    ${roles(item.spec.knowledge,tag,false)} $tag"
+            }
+        }
+    }
+    ""
+}
+
+priv fn timeline_view(s: Desk, mut v: ui.View<Action>) {
+    let dim = ink(mut v,12.0,grey(171))
+    let plain = ink(mut v,13.0,grey(235))
+    let red = ink(mut v,13.0,accent())
+    let outer = gutter(v.width())
+    let step = (v.width()-214.0-2.0*outer)/s.items.len().to_f32()
+    v.col("timeline",ui.Box { h: .Fill, gap: 12.0, pad: ui.Insets.xy(outer,20.0), style: v.style(ui.Style { bg: .Some(paper()) }) }) { mut v =>
+        v.row("controls",ui.Box { gap: 10.0, align: .Center }) { mut v =>
+            action(mut v,s.print,"all","All skills",s.filter == 0,.Filter(0))
+            action(mut v,s.print,"pending","Awaiting assessment",s.filter == 1,.Filter(1))
+            action(mut v,s.print,"gaps","Warnings  ${s.issues.len()}",s.filter == 2,.Filter(2))
+            v.space()
+            v.text("earned","${s.known.len()} learned   ${s.proof.len()} assessed & passed",plain)
+        }
+        let hint = skill_hint(s,mut v)
+        v.row("legend",ui.Box { gap: 15.0, h: .Fixed(25.0), align: .Center }) { mut v =>
+            if !hint.is_empty() { v.text("hint",hint,plain) }
+            else {
+                let marks = ["T","r","•","+","A"]
+                let names = ["Taught","Required","Used","Reinforced","Assessment"]
+                for j in 0..marks.len() {
+                    v.row("key$j",ui.Box { w: .Hug, gap: 5.0, align: .Center }) { mut v =>
+                        skill_point(mut v,s.print,marks[j],false,21.0)
+                        v.text("label",names[j],plain)
+                    }
+                }
+                print_trail(mut v,s.print,"gap",42.0,true,false)
+                v.text("spacing","10+ lessons between uses",dim)
+            }
+        }
+        v.row("scale",ui.Box { align: .Center }) { mut v =>
+            v.text_box("label","SKILL           PASS",.Fixed(192.0),.Hug,dim)
+            let i: u64 = 0
+            while i < s.items.len() {
+                let a = i
+                while i < s.items.len() && s.items[i].group == s.items[a].group { i += 1 }
+                v.text_box("group$a","${a+1}–$i",.Fixed((i-a).to_f32()*step),.Hug,plain)
+            }
+        }
+        v.scroll("track${s.filter}",ui.Box { h: .Fill, gap: 1.0 }) { mut v =>
+            if s.filter == 2 {
+                if s.issues.is_empty() { v.text("none","No curriculum warnings. Every skill has a later assessment.",plain) }
+                for j in 0..s.issues.len() {
+                    let issue = s.issues[j]
+                    let prev = if issue.previous > 0 { "${issue.previous} → " } else { "" }
+                    action(mut v,s.print,"issue$j","$prev${issue.lesson}   ${issue.tag}   ${issue.kind}",false,.Open(issue.lesson-1))
+                }
+            } else {
+                for tag in s.tags {
+                    if s.filter == 1 && s.proof.contains(tag) { continue }
+                    skill_line(s,tag,step,mut v)
+                }
+            }
+        }
+        if s.skill.is_empty() {
+            v.text("tip","Select a skill to trace it  ·  Click a point to open a lesson  ·  L learned    A assessed",dim)
+        } else {
+            v.row("detail",ui.Box { gap: 16.0, align: .Center }) { mut v =>
+                v.text("name",s.skill,red)
+                v.text("msg","Select a lesson to open it in the editor",dim)
+                v.space()
+                action(mut v,s.print,"close","Close",false,.Skill(""))
+            }
+            v.scroll("lessons${s.skill}",ui.Box { h: .Fixed(145.0), gap: 6.0 }) { mut v =>
+                for i in 0..s.items.len() {
+                    let item = s.items[i]
+                    let role = roles(item.spec.knowledge,s.skill,false)
+                    if role.is_empty() { continue }
+                    let mark = if passed(s.progress,item.relative) { "[x]" } else { "[ ]" }
+                    v.text_box("entry$i","$mark  ${i+1}   ${item.group} / ${item.spec.title}    $role",.Fill,.Hug,plain)
+                    v.on_click(.Open(i))
+                }
+            }
+        }
+    }
+}

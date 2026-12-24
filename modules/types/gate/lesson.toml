@@ -1,0 +1,23 @@
+title = "Launch clearance"
+difficulty = "beginner"
+estimated_minutes = 10
+type = "practice"
+
+[knowledge]
+requires = ["#logic","#booleans","#comparisons","#conditions","#strings","#signed"]
+teaches = []
+expands = ["#logic","#booleans","#comparisons","#conditions","#strings","#signed"]
+utilizes = ["#logic", "#booleans", "#comparisons", "#conditions", "#strings", "#signed"]
+assesses = ["#logic", "#booleans", "#conditions", "#strings", "#comparisons"]
+
+[content]
+lesson = "lesson.md"
+hint = "hint.md"
+practice = "practice.md"
+solution = "solution.md"
+
+[exercise]
+source = "exercise.blood"
+tests = "exercise_tests.blood"
+starter = "starter.txt"
+inputs = []

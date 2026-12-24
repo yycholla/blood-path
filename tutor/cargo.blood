@@ -1,0 +1,130 @@
+namespace tutor
+
+@derive(Copy)
+priv enum Cargo { Sensor, Crate, Loose, Rack, RedBox, BlueBox, Stock }
+
+// A tile represents a container and its contents. Loose cells deliberately
+// share the same dimensions as the cells inside the crate.
+priv fn cargo_light(kind: Cargo, items: u64, x: f32, y: f32) -> f32 {
+    let u = std.f32.abs(x)
+    let v = std.f32.abs(y)
+    if kind is .Sensor {
+        let lens = std.f32.sqrt(x*x+(y+5.0)*(y+5.0))
+        if lens < 11.0 { return if (x+4.0)*(x+4.0)+(y+9.0)*(y+9.0) < 5.0 { 1.0 } else { 0.09 } }
+        if lens < 18.0 { return 0.54+0.3*std.f32.sin(lens*1.9)-y*0.008 }
+        if u < 23.0 && v < 25.0 { return 0.45-x*0.012 }
+        if (u < 6.0 && y > 20.0 && y < 36.0) || (u < 19.0 && y > 35.0 && y < 39.0) { return 0.72 }
+        return -1.0
+    }
+    let loose = kind is .Loose
+    if u > 44.0 || v > 48.0 || u+v > 86.0 { return -1.0 }
+    if !loose && (u > 36.0 || v > 33.0) {
+        if u > 38.0 && v > 40.0 { return 0.05 }
+        if v > 45.0 || u > 42.0 || v == 34.0 { return 0.87 }
+        if y < -37.0 && u < 24.0 { return 0.95 }
+        return 0.36-y*0.004+0.09*std.f32.sin(x*1.5)
+    }
+    if (kind is .Crate) || loose {
+        let cell = if loose { std.f32.abs(u-11.0) } else { std.num.min(u,std.f32.abs(u-22.0)) }
+        if cell <= 4.0 && y >= -25.0 && y < -21.0 { return 0.9 }
+        if cell < 8.0 && v <= 21.0 {
+            if y < -13.0 || y > 18.0 { return 0.95 }
+            if y < -10.0 { return 0.08 }
+            return 0.88-cell*0.1
+        }
+    } else if kind is .Rack {
+        let slot = (y+32.0).to_u64()%13
+        if u < 32.0 && v < 32.0 && slot < 10 {
+            if slot == 0 || u > 30.0 { return 0.86 }
+            if x < -25.0 && slot == 5 { return 1.0 }
+            return 0.18
+        }
+    } else {
+        if kind is .Stock {
+            let rows: u64 = if items <= 6 { 2 } else { 4 }
+            let step = 60.0/rows.to_f32()
+            let col = std.num.clamp((x+33.0)/22.0,0.0,2.0).to_u64()
+            let row = std.num.clamp((y+30.0)/step,0.0,rows.to_f32()-1.0).to_u64()
+            if row*3+col >= items { return 0.03 }
+            let dx = std.f32.abs(x+22.0-col.to_f32()*22.0)
+            let dy = std.f32.abs(y+30.0-(row.to_f32()+0.5)*step)
+            if dx > 8.0 || dy > step*0.4 { return 0.03 }
+            let height = step*0.4
+            if dx+dy > height+5.0 { return 0.03 }
+            if dy > height-2.0 || dx > 6.0 { return 0.97 }
+            if dy < 1.0 && dx < 3.0 { return 0.08 }
+            return 0.75-0.025*dy-0.02*dx
+        }
+        let dx = std.f32.abs(u-16.0)
+        let dy = std.f32.abs(v-15.0)
+        if dx <= 13.0 && dy < 12.0 {
+            if (dx <= 2.0 && dy <= 7.0) || (dy <= 2.0 && dx <= 6.0) { return 0.08 }
+            return 0.93-0.024*dy-0.013*dx
+        }
+    }
+    if loose { -1.0 } else { 0.03 }
+}
+
+priv fn cargo_pixels(kind: Cargo) -> Vec<u8> {
+    cargo_contents(kind,6)
+}
+
+priv fn cargo_contents(kind: Cargo, items: u64) -> Vec<u8> {
+    let pixels = Vec.with_capacity<u8>(96*104*4)
+    for j in 0..104 {
+        for i in 0..96 {
+            let l = cargo_light(kind,items,i.to_f32()-48.0,j.to_f32()-52.0)
+            let tone = halftone(i,j,l)
+            let stripe = j >= 5 && j < 18
+            let red = stripe && (kind is .RedBox)
+            let blue = stripe && (kind is .BlueBox)
+            pixels.push(if blue { tone/3 } else { tone })
+            pixels.push(if red { tone/5 } else if blue { tone/2 } else { tone })
+            pixels.push(if red { tone/3 } else { tone })
+            pixels.push(if l < 0.0 { 0 } else { 255 })
+        }
+    }
+    move pixels
+}
+
+priv fn cargo_view(mut v: ui.View<Action>, z: f32, images: Vec<ui.ImageId>, d: Demo, n: u64, t: f32) {
+    if images.is_empty() { return }
+    let i: u64 = match d.cargo { .Sensor => 0, .Crate => 1, .Rack => 3, .RedBox => 4, .Stock => if d.frames[0].has_boxes { 7+(d.frames[0].items ?? 0) } else { 6 }, _ => return }
+    v.row("inventory",ui.Box { h: .Fixed(220.0*z), align: .Center, justify: .Center, gap: 6.0*z }) { mut v =>
+        for j in 0..n {
+            let tile = if j < n-d.extra { i } else { i+1 }
+            let lift = if tile == 2 { delivery_lift(t,n) } else { 0.0 }
+            v.col("tile$j",ui.Box { w: .Fixed(96.0*z), h: .Fixed(220.0*z), pad: ui.Insets { top: (58.0-lift)*z } }) { mut v =>
+                v.image("contents",ui.Size { w: 96.0*z, h: 104.0*z },images[tile])
+            }
+        }
+    }
+}
+
+// One turn marks sixty seconds or sixty minutes. Each dial is one input unit.
+priv fn clocks(mut c: ui.canvas.Ctx, count: u64, t: f32) {
+    for i in 0..count {
+        let x = 315.0+(i.to_f32()-(count.to_f32()-1.0)*0.5)*101.0
+        let z = c.bounds.w/630.0
+        let center = ui.canvas.Pt.new(x*z,110.0*z)
+        c.arc(center,40.0*z,0.0,6.283,ui.canvas.StrokeStyle { ink: grey(165), width: 1.5*z })
+        for j in 0..12 {
+            let a = j.to_f32()*0.523599
+            let dx = std.f32.sin(a)
+            let dy = std.f32.cos(a)
+            beam(mut c,x+dx*32.0,110.0+dy*32.0,x+dx*36.0,110.0+dy*36.0,1.5,grey(212))
+        }
+        let angle = if i+1 == count { t*3.87851 } else { 0.0 }
+        beam(mut c,x,110.0,x+30.0*std.f32.sin(angle),110.0-30.0*std.f32.cos(angle),2.0,accent())
+        beam(mut c,x,110.0,x+0.1,110.0,6.0,grey(232))
+    }
+}
+
+
+priv fn step_phase(t: f32, index: u64) -> f32 {
+    std.num.clamp((t-index.to_f32()*1.62)/1.62,0.0,1.0)
+}
+
+priv fn delivery_lift(t: f32, tiles: u64) -> f32 {
+    42.0*(1.0-smooth_unit(step_phase(t,tiles-2)*1.6))
+}

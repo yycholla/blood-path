@@ -1,0 +1,57 @@
+namespace tutor
+
+// Decode only the fields used by the tutor. Process exit status determines
+// behavioral success. Technique checks follow. Blood repeats assertion details in stderr.
+@derive(std.Json)
+priv struct Observation { priv stop: str, priv detail: str, priv stderr: str = "" }
+@derive(std.Json)
+priv struct TestChoice { priv name: str, priv observation: Option<Observation> = .None }
+@derive(std.Json)
+priv struct Refusal { priv why: str }
+@derive(std.Json)
+priv struct TestReport { priv choices: Vec<TestChoice>, priv refusals: Vec<Refusal>, priv passed: u64 }
+
+priv fn test_args() -> Vec<str> { ["test","--timeout","8","--json"] }
+
+priv fn failure_text(name: str, result: Observation) -> str {
+    let label = std.text.strip_prefix(name,"lab.") ?? name
+    let raw = if result.detail.trim().is_empty() { result.stderr.trim() } else { result.detail.trim() }
+    let title = "× $label"
+    let reason = raw.clone()
+    if raw.starts_with("blood failure: assert failed in ") {
+        let end = std.text.find(raw,"\n") ?? raw.len()
+        let header = raw[0..end]
+        if header.ends_with(")") {
+            let at = std.text.find(header," (") ?? end
+            if at < end { title.push("  ·  ${header[at+2..end-1]}") }
+        }
+        reason = raw[end..raw.len()].trim().clone()
+        if reason.is_empty() { reason = "Assertion failed" }
+    }
+    if reason.is_empty() { reason = result.stop.clone() }
+    "$title\n$reason"
+}
+
+priv fn test_output(stdout: str, stderr: str, ok: bool) -> str {
+    let report = std.json.decode<TestReport>(stdout) catch {
+        std.json.Bad { .. } => {
+            if !stderr.trim().is_empty() { return stderr.trim().clone() }
+            if !stdout.trim().is_empty() && !stdout.trim().starts_with("{") { return stdout.trim().clone() }
+            return if ok { "Tests passed" } else { "Could not read the test report. Run blood test in the lesson folder for details." }
+        }
+    }
+    if ok { return if report.passed == 1 { "1 test passed" } else { "${report.passed} tests passed" } }
+    let messages: Vec<str> = []
+    for choice in report.choices {
+        if choice.observation is .Some(result) && result.stop != "Complete" {
+            messages.push(failure_text(choice.name,result))
+        }
+    }
+    for refusal in report.refusals {
+        let why = refusal.why.trim()
+        if !why.is_empty() && !messages.contains(why) { messages.push(why.clone()) }
+    }
+    if !messages.is_empty() { return std.text.join(messages,"\n\n") }
+    if !stderr.trim().is_empty() { return stderr.trim().clone() }
+    "No test result was returned. Run blood test in the lesson folder for details."
+}

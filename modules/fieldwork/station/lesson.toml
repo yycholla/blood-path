@@ -1,0 +1,23 @@
+title = "A virtual filesystem"
+difficulty = "intermediate"
+estimated_minutes = 10
+type = "exercise"
+
+[knowledge]
+requires = ["#strings", "#fallbacks", "#propagation"]
+teaches = ["#services", "#memfs"]
+expands = ["#fallbacks", "#propagation"]
+utilizes = ["#calls", "#strings", "#fallbacks", "#bindings"]
+assesses = []
+
+[content]
+lesson = "lesson.md"
+hint = "hint.md"
+solution = "solution.md"
+practice = "practice.md"
+
+[exercise]
+source = "exercise.blood"
+tests = "exercise_tests.blood"
+starter = "starter.txt"
+inputs = []

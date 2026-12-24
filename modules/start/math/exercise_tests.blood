@@ -1,0 +1,5 @@
+namespace lab
+
+test "Calculate a supply order" {
+    assert total() == 14
+}

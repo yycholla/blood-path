@@ -1,0 +1,29 @@
+namespace tutor
+
+test "data models articles keep fields together and distinguish empty variants from zero" {
+    provide { std.sys.Host } {
+        let root = std.sys.Env.var("BLOODPATH_COURSE") ?? ".."
+        let days = article_snippets(root,"models/rise",4)
+        let parcels = article_snippets(root,"models/link",3)
+        let _ = article_snippets(root,"models/badge",0)
+        let _ = article_snippets(root,"models/maybe",0)
+        let cases = parcels[2].split("\n")
+        assert cases.len() == 3
+        let lines: Vec<str> = [
+            "namespace article",
+            days[0].clone(),days[1].clone(),days[3].clone(),
+            parcels[0].clone(),parcels[1].clone(),
+            "test \"weather desk and parcel messages\" {",
+            days[2].clone(),
+            "assert spread(-3,5) == 8 && spread(-3,9) == 12",
+            "assert monday.high == 5 && tuesday.low == 2",
+            "assert range_of(monday) == 8 && range_of(tuesday) == 7",
+            "assert ${cases[0]} == \"at desk\"",
+            "assert ${cases[1]} == \"van 0\"",
+            "assert ${cases[2]} == \"van 8\"",
+            "assert notice(.Delivered) == \"arrived\"",
+            "}",
+        ]
+        run_article(std.text.join(lines,"\n"))?
+    }
+}

@@ -1,0 +1,8 @@
+namespace lab
+
+test "Walk through a list" {
+    assert sum([]) == 0
+    assert sum([4, -2, 6]) == 8
+    assert sum([-3]) == -3
+    assert sum([5, -9, 0, 5]) == 1
+}

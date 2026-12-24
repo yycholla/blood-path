@@ -1,0 +1,9 @@
+namespace lab
+
+test "Count the peaks" {
+    assert peaks([], 0) == 0
+    assert peaks([-3, 0, 4, 4], 0) == 2
+    assert peaks([-2, -1], -2) == 1
+    assert peaks([2, 2, 2], 2) == 0
+    assert peaks([2, 2, 2], 1) == 3
+}

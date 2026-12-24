@@ -1,0 +1,5 @@
+namespace lab
+
+test "Words are values" {
+    assert site() == "Ridge"
+}

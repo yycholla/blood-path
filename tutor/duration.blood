@@ -1,0 +1,189 @@
+namespace tutor
+
+// The requested interval comes from the problem. Only the second reading
+// changes when the learner edits the function.
+@derive(Copy)
+priv struct DurationSample {
+    // With extra minutes, input is hours and the meter unit is minutes.
+    priv shared_scale: u64 = 0
+    priv extra: Option<u64> = .None
+    priv input: u64
+    priv legs: u64
+    priv returned: u64
+}
+
+priv fn requested(d: DurationSample) -> u64 { d.input*d.legs*60+(d.extra ?? 0) }
+
+priv fn elapsed_text(seconds: u64) -> str {
+    let rest = seconds%60
+    let suffix = if rest < 10 { "0$rest" } else { "$rest" }
+    "${seconds/60}:$suffix"
+}
+
+priv fn shift_demo(live: bool) -> Demo {
+    let d = Demo { sky: .Clock, prompt: "Choose hours and extra minutes. Compare the shifts with the same hours." }
+    for i in 0..5 {
+        let hours = if live { [0u64,2,2,3,0][i] } else { [0u64,1,1,2,2][i] }
+        let extra = if live { [8u64,5,0,0,0][i] } else { [15u64,15,30,15,30][i] }
+        let label = "$hours, $extra"
+        let total = hours*60+extra
+        d.frames.push(Frame { label: label.clone(), code: "shift($label)", result: "$total min",
+            duration: .Some(DurationSample { input: hours, legs: 1, extra: .Some(extra), returned: total }) })
+    }
+    move d
+}
+
+priv fn time_demo(round_trip: bool) -> Demo {
+    let legs: u64 = if round_trip { 2 } else { 1 }
+    let d = Demo { sky: .Clock, prompt: if round_trip { "Choose minutes per leg. How long do both legs take together?" } else { "Choose a number of minutes. Predict the same duration in seconds." } }
+    for n in [1u64,2,3,6,11,0] {
+        let seconds = n*60*legs
+        let call = if round_trip { "round_trip($n)" } else { "seconds($n)" }
+        d.frames.push(Frame { label: "$n", code: call, result: "$seconds s", lit: false,
+            duration: .Some(DurationSample { input: n, legs, returned: seconds }) })
+    }
+    move d
+}
+
+// A common scale for both rows. Keep the actual elapsed time even when
+// it exceeds the task by many minutes.
+priv const TIME_METER: f32 = 623.0
+
+priv fn time_scale(d: DurationSample) -> u64 {
+    std.num.max(if d.extra.is_some() { std.num.max(180u64,d.shared_scale) } else { 660*d.legs },std.num.max(requested(d),d.returned))
+}
+
+priv fn time_y(row: u64) -> f32 { 91.0+72.0*row.to_f32() }
+
+// Both heads advance along one clock. The shorter reading lands first.
+// Reserve the last third of the step for the landing and a steady readout.
+@derive(Copy)
+priv struct SweepHead { priv fraction: f32, priv arrival: f32 }
+
+priv fn sweep_head(d: DurationSample, row: u64, phase: f32) -> SweepHead {
+    let limit = std.num.max(1u64,std.num.max(requested(d),d.returned)).to_f32()
+    let value = (if row == 0 { requested(d) } else { d.returned }).to_f32()
+    let stop = value/limit
+    let travel = std.num.clamp(phase/0.62,0.0,1.0)
+    let distance = std.num.min(value,limit*travel)
+    SweepHead { fraction: distance/time_scale(d).to_f32(), arrival: (phase-0.62*stop)/0.18 }
+}
+
+priv fn landing_sparks(mut c: ui.canvas.Ctx, head: SweepHead, y: f32, row: u64) {
+    let age = head.arrival
+    if age <= 0.0 || age >= 1.0 || head.fraction == 0.0 { return }
+    let x = 20.0+meter_position(TIME_METER,head.fraction)
+    comet_landing(mut c,x,y,age,row,630.0,1.0)
+}
+
+priv fn time_ticks(mut c: ui.canvas.Ctx, d: DurationSample, phase: f32) {
+    let scale = time_scale(d)
+    // A shared plumb line makes a short or long return visible across rows.
+    let target = 20.0+meter_position(TIME_METER,requested(d).to_f32()/scale.to_f32())
+    for j in 0..24 {
+        let y = time_y(0)+j.to_f32()*3.0
+        if y > 107.0 && y < 142.0 { continue }
+        beam(mut c,target,y,target,y+1.5,1.0,ui.Color.srgb(140,33,51,0.85))
+    }
+    for row in 0..2 {
+        let y = time_y(row)
+        landing_sparks(mut c,sweep_head(d,row,phase),y,row)
+        let last = if scale <= 1800 { scale/60 } else { 0u64 }
+        for i in 0..=last {
+            let x = 20.0+meter_position(TIME_METER,(i*60).to_f32()/scale.to_f32())
+            beam(mut c,x,y-3.0,x,y+3.0,1.0,grey(109))
+        }
+    }
+}
+
+priv fn time_labels(mut v: ui.View<Action>, z: f32, kit: PrintKit, d: DurationSample, observed: bool, phase: f32) {
+    let goal = requested(d)
+    for row in 0..2 {
+        let head = sweep_head(d,row,phase)
+        let pad = ui.Insets { left: std.num.max(0.0,20.0*z-16.5), top: time_y(row)*z-16.5, right: 0.0, bottom: 0.0 }
+        v.row("reading$row",ui.Box { pad }) { mut v =>
+            print_meter(mut v,kit,"meter",(TIME_METER-33.0)*z+33.0,head.fraction,if row == 0 { .Reference } else { .Observed })
+        }
+    }
+    let unit = if d.extra.is_some() { "min" } else { "s" }
+    let delta = if goal > d.returned { "${goal-d.returned} $unit short" } else if goal < d.returned { "${d.returned-goal} $unit over" } else { "Same duration" }
+    let context = if d.extra is .Some(extra) { "${d.input} h + $extra min" } else if d.legs == 1 { "${d.input} min transmission" } else { "${d.input} min out + ${d.input} min back" }
+    v.col("time",ui.Box { pad: ui.Insets.xy(20.0*z,8.0*z) }) { mut v =>
+        v.row("context",ui.Box { h: .Fixed(34.0*z) }) { mut v =>
+            v.text("input",context,ink(mut v,15.0*z,grey(234)))
+            v.space()
+            v.text("units",if d.extra.is_some() { "HR:MIN" } else { "MIN:SEC" },ink(mut v,13.0*z,grey(164)))
+        }
+        for row in 0..2 {
+            let seconds = if row == 0 { goal } else { d.returned }
+            let name = if row == 0 { "Requested" } else if observed { "Your return" } else { "Example" }
+            v.row("row$row",ui.Box { h: .Fixed(72.0*z) }) { mut v =>
+                v.text("name",name,ink(mut v,16.0*z,grey(208)))
+                v.space()
+                v.text("seconds","$seconds $unit",ink(mut v,16.0*z,grey(233)))
+                v.space()
+                v.text("time",elapsed_text(seconds),heading(mut v,24.0*z))
+            }
+        }
+        v.text("delta",delta,ink(mut v,15.0*z,if goal == d.returned { grey(224) } else { accent() }))
+    }
+}
+
+test "time examples keep the task independent of incorrect and oversized results" {
+    assert elapsed_text(0) == "0:00" && elapsed_text(59) == "0:59"
+    assert elapsed_text(60) == "1:00" && elapsed_text(61) == "1:01"
+    assert elapsed_text(660) == "11:00"
+    assert meter_position(TIME_METER,0.5) == 295.0
+    assert meter_position(TIME_METER,0.0) == 0.0 && meter_position(TIME_METER,1.0) == 590.0
+    let normal = DurationSample { input: 2, legs: 1, returned: 119 }
+    assert time_scale(normal) == 660
+    assert time_scale(DurationSample { returned: 6600, ..normal }) == 6600
+    let d = preview_cases("basics/seconds",false)
+    let driver = preview_driver("basics/seconds",false,mut d)
+    assert driver.contains("seconds(11)")
+    let goals = [60u64,120,180,360,660,0]
+    let wrong = [1u64,120,179,361,6600,1]
+    assert apply_preview("modules/basics/seconds",mut d,["1","120","179","361","6600","1"])
+    for i in 0..goals.len() {
+        let reading = d.frames[i].duration ?? DurationSample { input: 99, legs: 1, returned: 0 }
+        assert requested(reading) == goals[i] && reading.returned == wrong[i]
+        assert d.frames[i].code == "seconds(${reading.input})"
+    }
+    assert !apply_preview("modules/basics/seconds",mut d,["bad","120","179","361","6600","1"])
+    let r = preview_cases("basics/calls",false)
+    assert apply_preview("basics/calls",mut r,["60","120","180","360","660","0"])
+    let trip = r.frames[2].duration ?? DurationSample { input: 0, legs: 1, returned: 0 }
+    assert requested(trip) == 360 && trip.returned == 180
+}
+
+test "duration heads run together, stop separately and settle exactly" {
+    let d = DurationSample { input: 3, legs: 2, returned: 180 }
+    assert sweep_head(d,0,0.0).fraction == 0.0
+    assert sweep_head(d,0,0.2).fraction == sweep_head(d,1,0.2).fraction
+    assert sweep_head(d,0,0.4).fraction > sweep_head(d,1,0.4).fraction
+    assert sweep_head(d,1,0.4).arrival > 0.0 && sweep_head(d,0,0.4).arrival < 0.0
+    assert sweep_head(d,1,1.0).fraction == 180.0/1320.0
+    assert sweep_head(d,0,1.0).fraction == 360.0/1320.0
+    let zero = DurationSample { input: 0, legs: 1, returned: 0 }
+    assert sweep_head(zero,0,0.5).fraction == 0.0
+}
+
+test "duration seek animates once and play can pause and resume" {
+    let p = Player { demo: time_demo(true), visible: true }
+    let cmds = ui.Cmds.new<Action>()
+    let path = "modules/basics/calls"
+    control(mut p,path,.Seek(2),mut cmds)
+    assert p.animate_once && p.clock == 2*DEMO_TICKS
+    for _ in 0..DEMO_TICKS {
+        let g = p.generation
+        control(mut p,path,.Tick(g),mut cmds)
+    }
+    assert !p.playing && p.index == 2 && p.clock == 3*DEMO_TICKS
+    control(mut p,path,.Play,mut cmds)
+    let g = p.generation
+    control(mut p,path,.Tick(g),mut cmds)
+    control(mut p,path,.Play,mut cmds)
+    assert !p.playing && p.clock == 2*DEMO_TICKS+1
+    control(mut p,path,.Play,mut cmds)
+    assert p.playing && p.clock == 2*DEMO_TICKS+1
+}

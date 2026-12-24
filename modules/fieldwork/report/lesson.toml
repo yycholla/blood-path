@@ -1,0 +1,23 @@
+title = "Capstone · Field report"
+difficulty = "intermediate"
+estimated_minutes = 25
+type = "practice"
+
+[knowledge]
+requires = ["#line-processing", "#aggregation", "#loops", "#counters", "#parsing", "#fallbacks", "#interpolation", "#conditions", "#services"]
+teaches = []
+expands = ["#line-processing", "#aggregation", "#loops", "#counters", "#parsing", "#fallbacks", "#interpolation", "#conditions", "#services"]
+utilizes = ["#line-processing", "#aggregation", "#loops", "#counters", "#updates", "#parsing", "#fallbacks", "#interpolation", "#conditions", "#comparisons", "#bindings", "#strings", "#calls"]
+assesses = ["#line-processing", "#aggregation", "#parsing", "#interpolation"]
+
+[content]
+lesson = "lesson.md"
+hint = "hint.md"
+solution = "solution.md"
+practice = "practice.md"
+
+[exercise]
+source = "exercise.blood"
+tests = "exercise_tests.blood"
+starter = "starter.txt"
+inputs = ["input.txt"]

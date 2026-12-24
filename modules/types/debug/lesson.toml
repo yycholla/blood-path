@@ -1,0 +1,27 @@
+title = "Find the off-by-one bug"
+difficulty = "beginner"
+estimated_minutes = 7
+type = "exercise"
+
+[knowledge]
+requires = ["#tests","#comparisons","#conditions","#integers","#bindings"]
+teaches = ["#debugging","#boundary-tests"]
+expands = ["#tests","#comparisons"]
+utilizes = ["#booleans", "#comparisons", "#tests", "#integers", "#functions", "#calls", "#bindings"]
+assesses = []
+
+[content]
+lesson = "lesson.md"
+hint = "hint.md"
+practice = "practice.md"
+solution = "solution.md"
+
+[exercise]
+source = "exercise.blood"
+tests = "exercise_tests.blood"
+starter = "starter.txt"
+inputs = []
+function = "can_enter"
+techniques = [
+    { kind = "binding", target = "minimum", hint = "Give the value a name with let minimum and use that name in the returned expression." },
+]

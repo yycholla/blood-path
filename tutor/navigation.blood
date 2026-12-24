@@ -1,0 +1,125 @@
+namespace tutor
+
+// Course order comes from the manifests. Use paths, since two modules may share a title.
+priv fn module_path(item: Lesson) -> str { std.path.parent(item.relative) ?? "" }
+
+priv fn module_end(items: Vec<Lesson>, first: u64) -> u64 {
+    let path = module_path(items[first])
+    let end = first+1
+    while end < items.len() && module_path(items[end]) == path { end += 1 }
+    end
+}
+
+priv fn module_start(s: Desk) -> u64 {
+    let first = s.idx
+    let path = module_path(s.items[first])
+    while first > 0 && module_path(s.items[first-1]) == path { first -= 1 }
+    first
+}
+
+priv fn logo_width() -> f32 { 40.0 }
+
+priv fn track_size(width: f32, count: u64) -> (f32,f32) {
+    let compact = width < 1150.0
+    let diameter: f32 = if compact { 24.0 } else { 28.0 }
+    let room = width - logo_width() - 8.0 - 2.0*(gutter(width)-22.0) - (if compact { 762.0 } else if width >= 1460.0 { 914.0 } else { 775.0 })
+    (diameter,std.num.min(room,count.to_f32()*55.0-22.0))
+}
+
+priv fn star_state(s: Desk, i: u64) -> str {
+    let done = passed(s.progress,s.items[i].relative)
+    if i == s.idx { if done { "Current · Passed" } else { "Current" } }
+    else if done { "Passed" } else { "Not passed" }
+}
+
+priv fn lesson_tooltip(s: Desk, mut v: ui.View<Action>) {
+    let path = ui.key("desk").child("header").child("constellation").child("path")
+    let first = module_start(s)
+    let end = module_end(s.items,first)
+    let i = for j in first..end {
+        if v.hover_within(path.child("step$j")) { break j }
+    } else { return }
+    let (diameter,length) = track_size(v.width(),end-first)
+    let pitch = (length-diameter)/std.num.max(1u64,end-first-1).to_f32()
+    // Header padding, wordmark, module picker and their gaps.
+    let x = module_left(mut v)
+    x += v.measure_text(s.items[i].group,ui.Font.sized(13.0,ui.FACE_USER))+36.0+v.measure_text("▾",ui.Font.sized(13.0,ui.FACE_USER))+14.0
+    x += diameter*0.5+pitch*(i-first).to_f32()
+    let item = s.items[i]
+    let detail = "${advent_label(item.relative) ?? "Lesson ${i+1}"}  ·  ${star_state(s,i)}  ·  ${item.spec.estimated_minutes} min"
+    let font = ui.Font.sized(14.0,ui.FACE_USER)
+    let small = ui.Font.sized(12.0,ui.FACE_USER)
+    let width = std.num.min(360.0,30.0+std.num.max(v.measure_text(item.spec.title,font),v.measure_text(detail,small)))
+    let left = std.num.clamp(x-width*0.5,8.0,v.width()-width-8.0)
+    let layer = ui.Style { overlay: true, blocks_input: false }
+    v.row("tip",ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left, right: 0.0, top: 0.0, bottom: 0.0 }, style: v.style(layer) }) { mut v =>
+        v.col("card",ui.Box { w: .Fixed(width), gap: 6.0, pad: ui.Insets.xy(13.0,11.0), style: v.style(ui.Style { bg: .Some(grey(20)), border: .Some(grey(56)), border_w: 1.0, ..layer }) }) { mut v =>
+            v.text_box("title",item.spec.title,.Fill,.Hug,v.style(ui.Style { font, color: .Some(grey(244)), ..layer }))
+            v.text_box("detail",detail,.Fill,.Hug,v.style(ui.Style { font: small, color: .Some(grey(182)), ..layer }))
+        }
+    }
+}
+
+priv fn lesson_track(s: Desk, mut v: ui.View<Action>) {
+    let first = module_start(s)
+    let end = module_end(s.items,first)
+    let (diameter,length) = track_size(v.width(),end-first)
+    let picker = v.style(ui.Style { bg: .Some(if s.menu { grey(23) } else { paper() }), hover_bg: .Some(grey(24)) })
+    v.row("module",ui.Box { w: .Hug, pad: ui.Insets.xy(11.0,8.0), align: .Center, gap: 14.0, style: picker }) { mut v =>
+        v.text("name",s.items[first].group,ink(mut v,13.0,grey(235)))
+        v.text("toggle",if s.menu { "▴" } else { "▾" },ink(mut v,13.0,accent()))
+    }
+    v.on_click(.Modules)
+    v.stack("constellation",ui.Box { w: .Fixed(length), h: .Fixed(32.0) }) { mut v =>
+        lesson_trails(s,mut v,first,end,diameter,length)
+        v.row("path",ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .SpaceBetween }) { mut v =>
+            for i in first..end {
+                let current = i == s.idx && s.sweep.frame >= LANDED
+                let done = passed(s.progress,s.items[i].relative)
+                let hot = v.hover_within(ui.key("desk").child("header").child("constellation").child("path").child("step$i"))
+                let size: f32 = if current { if hot { 36.0 } else { 33.0 } } else if hot { 26.0 } else if done { 21.0 } else { 15.0 }
+                let star = if current { s.print.beacon } else if done { s.print.point } else if hot { s.print.pearl } else { s.print.faint }
+                v.row("step$i",ui.Box { w: .Fixed(diameter), h: .Fixed(32.0), align: .Center, justify: .Center }) { mut v =>
+                    if !star.is_none() { v.image("star",ui.Size { w: size, h: size },star) }
+                    else { v.text("star","+",ink(mut v,14.0,if current { accent() } else { grey(192) })) }
+                }
+                v.describe(0u8,"Lesson ${i+1}, ${s.items[i].spec.title}, ${star_state(s,i)}")
+                v.on_click(.Open(i))
+            }
+        }
+    }
+}
+
+priv fn module_left(mut v: ui.View<Action>) -> f32 {
+    gutter(v.width())+logo_width()+8.0+v.measure_text("Bloodpath",ui.Font.sized(23.0,ui.FACE_USER+1))+14.0
+}
+
+priv fn module_menu(s: Desk, mut v: ui.View<Action>) {
+    let left = module_left(mut v)
+    v.rect("outside",ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { overlay: true, bg: .Some(ui.Color.srgb(0,0,0,0.32)) }) })
+    v.on_click(.Modules)
+    v.row("dropdown",ui.Box { w: .Hug, h: .Fill, pad: ui.Insets { left, right: 0.0, top: 0.0, bottom: 12.0 }, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
+        let panel = v.style(ui.Style { overlay: true, bg: .Some(grey(17)), border: .Some(grey(54)), border_w: 1.0 })
+        v.scroll("modules",ui.Box { w: .Fixed(325.0), h: .Hug, max_h: v.height()-100.0, pad: ui.Insets.all(6.0), style: panel }) { mut v =>
+            let first: u64 = 0
+            while first < s.items.len() {
+                let end = module_end(s.items,first)
+                let active = s.idx >= first && s.idx < end
+                let done: u64 = 0
+                let target = end
+                for i in first..end {
+                    if passed(s.progress,s.items[i].relative) { done += 1 }
+                    else if target == end { target = i }
+                }
+                let row = v.style(ui.Style { overlay: true, bg: .Some(if active { grey(32) } else { grey(17) }), hover_bg: .Some(grey(42)) })
+                v.row("module$first",ui.Box { pad: ui.Insets.xy(12.0,11.0), align: .Center, gap: 10.0, style: row }) { mut v =>
+                    v.text("name",s.items[first].group,v.style(ui.Style { overlay: true, font: ui.Font.sized(14.0,ui.FACE_USER), color: .Some(if active { accent() } else { grey(231) }) }))
+                    v.space()
+                    v.text("count","$done / ${end-first}",v.style(ui.Style { overlay: true, font: ui.Font.sized(12.0,ui.FACE_USER), color: .Some(grey(166)) }))
+                }
+                if active { v.on_click(.Modules) } else { v.on_click(.Open(if target == end { first } else { target })) }
+                first = end
+            }
+        }
+    }
+}

@@ -1,0 +1,27 @@
+title = "Pass on an invalid interval"
+difficulty = "intermediate"
+estimated_minutes = 12
+type = "practice"
+
+[knowledge]
+requires = ["#functions", "#calls", "#conditions", "#failures", "#propagation", "#fallbacks", "#integers"]
+teaches = []
+expands = ["#failures", "#propagation"]
+utilizes = ["#functions", "#calls", "#conditions", "#failures", "#propagation", "#fallbacks", "#integers", "#tests"]
+assesses = ["#failures", "#propagation"]
+
+[content]
+lesson = "lesson.md"
+hint = "hint.md"
+practice = "practice.md"
+solution = "solution.md"
+
+[exercise]
+source = "exercise.blood"
+tests = "exercise_tests.blood"
+starter = "starter.txt"
+inputs = []
+function = "window"
+techniques = [
+    { kind = "call", target = "positive", hint = "Use positive inside this function." },
+]

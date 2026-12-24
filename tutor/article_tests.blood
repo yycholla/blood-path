@@ -1,0 +1,139 @@
+namespace tutor
+
+// The native test launcher supplies the course directory. Compile the exact
+// snippets in reading order, with a lesson-specific harness for fragments.
+test "first transmission article calculations agree with the prose" {
+    provide { std.sys.Host } {
+        let root = std.sys.Env.var("BLOODPATH_COURSE") ?? ".."
+        let article = read("$root/modules/basics/seconds/lesson.md")
+        let chunks = article.split("```blood\n")
+        assert chunks.len() == 5
+        let code: Vec<str> = []
+        for i in 1..chunks.len() {
+            let parts = chunks[i].split("\n```")
+            assert parts.len() == 2
+            code.push(parts[0].clone())
+        }
+        let tmp = std.r#test.TempDir.new()?
+        defer tmp.close_quiet()
+        let path = tmp.path()
+        std.sys.write_text("$path/package.blood","Package { name: \"article\" }\n")?
+        let source = "namespace article\npriv fn original() -> u64 {\n${code[0]}\n}\n${code[1]}\ntest \"prediction\" {\nassert original() == 8\nassert ${code[2]} == original()\nassert ${code[3]} == 9\nassert sends(5) == 10\n}\n"
+        std.sys.write_text("$path/examples.blood",source)?
+        let cmd = std.sys.command("blood")
+        cmd.cwd = path.clone()
+        cmd.args = ["test"]
+        cmd.timeout_ns = 30000000000
+        let result = std.sys.Process.run_status(cmd)?
+        if result.status != .Code(0) { std.sys.Stdio.eprintln("${result.stdout}${result.stderr}") }
+        assert result.status == .Code(0)
+    }
+}
+
+priv fn article_snippets(root: str, lesson: str, expected: u64) -> Vec<str> needs { std.sys.Fs } {
+    let text = read("$root/modules/$lesson/lesson.md")
+    let pages = text.split("## Your turn")
+    assert pages.len() == 2 && !pages[1].trim().is_empty()
+    let chunks = pages[0].split("```blood\n")
+    assert chunks.len() == expected+1
+    let snippets: Vec<str> = []
+    for i in 1..chunks.len() {
+        let block = chunks[i].split("\n```")
+        assert block.len() == 2
+        snippets.push(block[0].clone())
+    }
+    move snippets
+}
+
+test "first steps verifies the printed snippets and the deliberate failed assertion" {
+    provide { std.sys.Host } {
+        let root = std.sys.Env.var("BLOODPATH_COURSE") ?? ".."
+        let values = article_snippets(root,"start/value",2)
+        let math = article_snippets(root,"start/math",3)
+        let checks = article_snippets(root,"start/check",3)
+        let _ = article_snippets(root,"start/packs",0)
+        let tmp = std.r#test.TempDir.new()?
+        defer tmp.close_quiet()
+        let path = tmp.path()
+        std.sys.write_text("$path/package.blood","Package { name: \"article\" }\n")?
+        let cmd = std.sys.command("blood")
+        cmd.cwd = path.clone()
+        cmd.args = ["test"]
+        cmd.timeout_ns = 30000000000
+        let file = "$path/examples.blood"
+        let wrong = "namespace article\n${checks[0]}\ntest \"order\" { ${checks[1]} }\n"
+        std.sys.write_text(file,wrong)?
+        let failed = std.sys.Process.run_status(cmd)?
+        assert failed.status != .Code(0)
+        assert "${failed.stdout}${failed.stderr}".contains("5 != 6")
+        let fixed = wrong.replace("2 + 3",checks[2])
+        let program = "$fixed\n${values[0].replace("lamps","first")}\n${values[1].replace("lamps","second")}\npriv fn opened() -> u64 { ${math[0]} }\npriv fn packed() -> u64 { ${math[1]} }\npriv fn repeated() -> u64 { ${math[2]} }\ntest \"predictions\" {\nassert first() == 2\nassert second() == 4\nassert opened() == 8\nassert packed() == 8\nassert repeated() == 12\n}\n"
+        std.sys.write_text(file,program)?
+        let result = std.sys.Process.run_status(cmd)?
+        if result.status != .Code(0) { std.sys.Stdio.eprintln("${result.stdout}${result.stderr}") }
+        assert result.status == .Code(0)
+    }
+}
+
+test "functions and choices articles run the examples printed in the reader" {
+    provide { std.sys.Host } {
+        let root = std.sys.Env.var("BLOODPATH_COURSE") ?? ".."
+        let names = article_snippets(root,"basics/names",2)
+        let calls = article_snippets(root,"basics/calls",4)
+        let _ = article_snippets(root,"basics/shift",0)
+        let words = article_snippets(root,"basics/text",3)
+        let tags = article_snippets(root,"basics/label",3)
+        let truth = article_snippets(root,"basics/truth",2)
+        let battery = article_snippets(root,"basics/battery",3)
+        assert truth[1] == battery[0]
+        let pairs = words[2].split("\n")
+        let signs = tags[2].split("\n")
+        assert pairs.len() == 3 && signs.len() == 2
+        let definitions: Vec<str> = ["namespace article",names[0].clone(),names[1].clone(),calls[0].clone(),calls[1].clone(),calls[2].clone(),calls[3].clone(),words[0].clone(),words[1].clone(),tags[0].clone(),tags[1].clone(),truth[0].clone(),truth[1].clone(),battery[1].clone(),battery[2].clone()]
+        let predictions: Vec<str> = [
+            "test \"read the examples\" {",
+            "assert slots() == 10 && capacity() == 10",
+            "assert traffic(3) == 7 && copied(3) == 7",
+            "assert daily(3,2) == 8 && daily(2,3) == 7",
+            "assert keys() == 7 && locker() == \"07\"",
+            "assert !(${pairs[0]}) && !(${pairs[1]}) && (${pairs[2]})",
+            "assert ${signs[0]} == fixed() && fixed() == \"Bay / 4\"",
+            "assert ${signs[1]} == \"Pine / 10\"",
+            "assert !exactly(3) && exactly(4) && !exactly(5)",
+            "assert !enough(3) && enough(4) && enough(5)",
+            "assert sign(3) == \"board\" && sign(4) == \"leave\"",
+            "assert direct(3) == sign(3) && direct(4) == sign(4)",
+            "}",
+        ]
+        let tmp = std.r#test.TempDir.new()?
+        defer tmp.close_quiet()
+        let path = tmp.path()
+        std.sys.write_text("$path/package.blood","Package { name: \"article\" }\n")?
+        let functions = std.text.join(definitions,"\n")
+        let checks = std.text.join(predictions,"\n")
+        std.sys.write_text("$path/examples.blood","$functions\n$checks\n")?
+        let cmd = std.sys.command("blood")
+        cmd.cwd = path.clone()
+        cmd.args = ["test"]
+        cmd.timeout_ns = 30000000000
+        let result = std.sys.Process.run_status(cmd)?
+        if result.status != .Code(0) { std.sys.Stdio.eprintln("${result.stdout}${result.stderr}") }
+        assert result.status == .Code(0)
+    }
+}
+
+// Run course snippets in a fresh package, independent of saved answers.
+priv fn run_article(source: str) needs { std.sys.Host } fails { std.sys.IoError } {
+    let tmp = std.r#test.TempDir.new()?
+    defer tmp.close_quiet()
+    let path = tmp.path()
+    std.sys.write_text("$path/package.blood","Package { name: \"article\" }\n")?
+    std.sys.write_text("$path/examples.blood",source)?
+    let cmd = std.sys.command("blood")
+    cmd.cwd = path.clone()
+    cmd.args = ["test"]
+    cmd.timeout_ns = 30000000000
+    let result = std.sys.Process.run_status(cmd)?
+    if result.status != .Code(0) { std.sys.Stdio.eprintln("${result.stdout}${result.stderr}") }
+    assert result.status == .Code(0)
+}

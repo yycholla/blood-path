@@ -1,0 +1,404 @@
+namespace tutor
+
+priv fn ink(mut v: ui.View<Action>, size: f32, color: ui.Color) -> ui.StyleId {
+    v.style(ui.Style { color: .Some(color), font: ui.Font.sized(size, ui.FACE_USER) })
+}
+priv fn heading(mut v: ui.View<Action>, size: f32) -> ui.StyleId {
+    v.style(ui.Style { color: .Some(grey(239)), font: ui.Font.sized(size, ui.FACE_USER+1) })
+}
+
+priv fn action(mut v: ui.View<Action>, kit: PrintKit, key: str, title: str, hot: bool, move msg: Action) {
+    let pad: f32 = if v.width() < 1170.0 { 5.0 } else { 9.0 }
+    if hot {
+        print_stamp(mut v,kit,key,title,pad)
+    } else {
+        let style = v.style(ui.Style { bg: .Some(paper()), hover_bg: .Some(grey(32)), pad: ui.Insets.xy(pad,7.0) })
+        v.row(key,ui.Box { w: .Hug, style }) { mut v =>
+            v.text("text",std.text.ascii_upper_str(title),ink(mut v,12.0,grey(204)))
+        }
+    }
+    v.on_click(move msg)
+}
+
+priv const DIVIDER: f32 = 9.0
+
+priv fn guide_size(width: f32, requested: Option<f32>) -> f32 {
+    let preferred = requested ?? (if width < 1170.0 { 334.0 } else { 430.0 })
+    std.num.max(334.0,std.num.min(preferred,width-DIVIDER-420.0))
+}
+
+priv fn work_split(s: Desk, width: f32) -> f32 {
+    let preferred = s.guide_width ?? std.num.clamp(width*0.34,334.0,654.0)
+    if s.player.visible { std.num.min(preferred,width-DIVIDER-636.0) } else { guide_size(width,s.guide_width) }
+}
+
+// A crossing sets where the ink spreads from. Later moves only shift the
+// swelling, one report per point.
+priv fn grip_input(mut v: ui.View<Action>, bar: Bar, grip: Grip, upright: bool) {
+    v.on_input { move ev =>
+        let at = if upright { ev.y } else { ev.x }
+        let span = if upright { ev.rect.h } else { ev.rect.w }
+        match ev.kind {
+            .Move => if !grip.held { .Send(.Touch(bar,Grip { held: true, at, span, near: at })) }
+                else if std.f32.abs(at-grip.near) >= 1.0 { .Send(.Touch(bar,Grip { near: at, ..grip })) } else { .Pass }
+            .Leave => .Send(.Touch(bar,Grip { held: false, at, span: if span > 0.0 { span } else { grip.span }, near: at }))
+            _ => .Pass
+        }
+    }
+}
+
+// Ink spreads from where the pointer came on and gathers where it went off.
+priv fn grip_ink(mut v: ui.View<Action>, hot: bool, grip: Grip) -> (f32, f32, f32, f32) {
+    let motion = ui.motion.Token { enter: ui.motion.Spring { duration: 0.24, bounce: 0.0 }, exit: ui.motion.Spring { duration: 0.18, bounce: 0.0 } }
+    let grown = v.spring("grown",if hot { 1.0 } else { 0.0 },motion)
+    let (start,end) = grip_reach(grip,grown)
+    // The swelling runs after the pointer. A bare bar drops the spring, so the
+    // next touch swells in place instead of sliding from the last one.
+    let chase = ui.motion.Spring { duration: 0.2, bounce: 0.15 }
+    let near = if hot || grown > 0.0 { v.spring("near",grip.near,ui.motion.Token { enter: chase, exit: chase }) } else { grip.near }
+    (start,end,grown,near)
+}
+
+priv fn divider(s: Desk, level: f32, mut v: ui.View<Action>) {
+    let width = v.width()
+    let id = ui.key("desk").child("body").child("work").child("divider")
+    // A quick drag outruns the bar, so hover alone would let go of it.
+    let hot = v.hover_within(id) || pulling(s.splash,.Guide)
+    v.stack("divider",ui.Box { w: .Fixed(DIVIDER), h: .Fill, style: v.style(ui.Style { bg: .Some(paper()) }) }) { mut v =>
+        let (start,end,grown,near) = grip_ink(mut v,hot,s.guide_grip)
+        v.row("idle",ui.Box { h: .Fill, justify: .Center }) { mut v =>
+            v.rect("rule",ui.Box { w: .Fixed(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(grey(28)) }) })
+        }
+        v.row("ink",ui.Box { h: .Fill, justify: .Center }) { mut v =>
+            print_grip(mut v,s.print,"stroke",s.guide_grip.span,start,end,true)
+        }
+        print_swell(mut v,near,grown,start,end,true)
+        print_splash(mut v,s.splash,.Guide,level)
+    }
+    v.on_drag(|ev| {
+        if ev.kind is .Move || ev.kind is .End {
+            .Some(.ResizeGuide(guide_size(width,.Some(ev.rect.x+ev.dx)),Pull { bar: .Guide, at: ev.y-ev.rect.y, span: ev.rect.h, level, done: ev.kind is .End }))
+        } else if ev.kind is .Start { .None } else { .Some(.LetGo) }
+    })
+    grip_input(mut v,.Guide,s.guide_grip,true)
+}
+
+priv fn guide(s: Desk, width: f32, mut v: ui.View<Action>) {
+    let item = s.items[s.idx]
+    let muted = ink(mut v,13.0,grey(159))
+    let body = ink(mut v,15.0,grey(201))
+    let red = ink(mut v,14.0,accent())
+    let title = heading(mut v,21.0)
+    let compact = width < 430.0
+    let inset = if compact { 16.0 } else { std.num.min(36.0,gutter(v.width())) }
+    let unlocked = passed(s.progress,item.relative)
+    let tabs = ["LESSON","HINT","PRACTICE","INPUT",if unlocked { "ANSWER" } else { "ANSWER LOCKED" }]
+    v.col("guide", ui.Box { w: .Fixed(width), h: .Fill, gap: 19.0, pad: ui.Insets.xy(inset,22.0), style: v.style(ui.Style { bg: .Some(paper()) }) }) { mut v =>
+        v.row("info",ui.Box { align: .Center, gap: 12.0 }) { mut v =>
+            let number = if s.idx < 9 { "0${s.idx+1}" } else { "${s.idx+1}" }
+            v.text("number",advent_label(item.relative) ?? "LESSON $number",ink(mut v,13.0,accent()))
+            v.text("time","/  ${item.spec.estimated_minutes} min",muted)
+            if !s.article.is_empty() {
+                v.space()
+                action(mut v,s.print,"read",if advent_day(item.relative) > 0 { "Full puzzle ↗" } else { "Full article ↗" },false,.Reading(true))
+            }
+        }
+        v.text_box("title",std.text.upper(item.spec.title),.Fill,.Hug,title)
+        let gap: f32 = if compact { 7.0 } else { 14.0 }
+        let size: f32 = if compact { 12.0 } else { 13.0 }
+        v.col("strip",ui.Box { gap: 6.0 }) { mut v =>
+            v.row("tabs", ui.Box { gap }) { mut v =>
+                for j in 0..tabs.len() {
+                    let selected = if j == 4 { s.compare } else { j == s.tab && !s.compare }
+                    if j == 3 && s.pages[3].is_empty() { continue }
+                    v.col("tab$j", ui.Box { w: .Hug, gap: 6.0 }) { mut v =>
+                        tab_label(mut v,"label",tabs[j],selected,size)
+                    }
+                    if j == 4 {
+                        if unlocked { v.on_click(.Answer) }
+                    } else { v.on_click(.Tab(j)) }
+                }
+            }
+            let index = if s.compare { 4u64 } else { s.tab }
+            let font = ui.Font.sized(size,ui.FACE_USER)
+            let left: f32 = 0.0
+            for k in 0..index {
+                if k != 3 || !s.pages[3].is_empty() { left += v.measure_text(tabs[k],font)+gap }
+            }
+            let label_width = v.measure_text(tabs[index],font)
+            tab_rule(mut v,s.print,left,label_width)
+        }
+        if s.tab == 0 && !s.article.is_empty() { task_card(s,mut v,width-inset*2.0) }
+        v.scroll("page${s.idx}-${s.tab}", ui.Box { h: .Fill, gap: 7.0 }) { mut v =>
+            if s.tab > 0 { lesson_text(s,mut v,s.pages[s.tab],width-inset*2.0,if s.tab == 3 { .Data } else { .Article }) }
+            else if !s.article.is_empty() {
+                v.text("voice",if advent_day(item.relative) > 0 { "THE PUZZLE" } else { "THE ARTICLE" },muted)
+                lesson_text(s,mut v,s.article,width-inset*2.0,.Article)
+            } else { task_card(s,mut v,width-inset*2.0) }
+            v.rect("air", ui.Box { h: .Fixed(10.0) })
+            let skills = item.spec.knowledge
+            let topics = if skills.teaches.is_empty() { skills.expands.clone() } else { skills.teaches.clone() }
+            // A puzzle has no skills to trace.
+            if advent_day(item.relative) > 0 { topics.clear() } else { v.text("trace","RELATED SKILLS",muted) }
+            for tag in topics {
+                v.text("tag$tag", "$tag  →",red)
+                v.on_click(.Topic(tag.clone()))
+                if s.topic == tag {
+                    for j in 0..s.items.len() {
+                        let relation = roles(s.items[j].spec.knowledge,tag,false)
+                        if !relation.is_empty() {
+                            v.text_box("related$j","  ${j+1}  ${s.items[j].spec.title}  ·  $relation",.Fill,.Hug,if j == s.idx { red } else { body })
+                            v.on_click(.Open(j))
+                        }
+                    }
+                }
+            }
+            let known = learned(s.items,s.progress)
+            for tag in if advent_day(item.relative) > 0 { [] } else { missing(item,known) } {
+                for j in 0..s.items.len() {
+                    if s.items[j].spec.knowledge.teaches.contains(tag) {
+                        action(mut v,s.print,"go$tag","Review $tag  →  ${j+1}",false,.Open(j))
+                        break
+                    }
+                }
+            }
+        }
+        v.row("steps",ui.Box { align: .Center }) { mut v =>
+            if s.idx > 0 { action(mut v,s.print,"prev","← Back",false,.Open(s.idx-1)) }
+            v.space()
+            // A passed lesson has the large stamp beside the code instead.
+            if s.idx+1 < s.items.len() && !unlocked { action(mut v,s.print,"next","Next lesson →",false,.Open(s.idx+1)) }
+        }
+    }
+}
+
+priv fn panel_divider(s: Desk, mut v: ui.View<Action>, output: bool, height: f32, open: bool) {
+    let key = if output { "outputDivider" } else { "demoDivider" }
+    let id = ui.key("desk").child("body").child("work").child("right").child(key)
+    let bar: Bar = if output { .Output } else { .Demo }
+    let hot = open && (v.hover_within(id) || pulling(s.splash,bar))
+    let grip = if output { s.output_grip } else { s.demo_grip }
+    v.stack(key,ui.Box { h: .Fixed(DIVIDER) }) { mut v =>
+        let (start,end,grown,near) = grip_ink(mut v,hot,grip)
+        v.row("idle",ui.Box { h: .Fill, align: .Center }) { mut v =>
+            let rule = v.style(ui.Style { bg: .Some(grey(42)) })
+            v.rect("left",ui.Box { w: .Fill, h: .Fixed(1.0), style: rule })
+            if open {
+                // The stroke is thinner than the handle in places. Hide it once covered.
+                let covered = end > start && start <= grip.span/2.0-21.0 && end >= grip.span/2.0+21.0
+                v.rect("grip",ui.Box { w: .Fixed(42.0), h: .Fixed(if covered { 1.0 } else { 3.0 }), style: v.style(ui.Style { bg: .Some(grey(114)) }) })
+            }
+            v.rect("right",ui.Box { w: .Fill, h: .Fixed(1.0), style: rule })
+        }
+        v.row("ink",ui.Box { h: .Fill, align: .Center }) { mut v =>
+            print_grip(mut v,s.print,"stroke",grip.span,start,end,false)
+        }
+        print_swell(mut v,near,grown,start,end,false)
+        print_splash(mut v,s.splash,bar,-height)
+    }
+    if open {
+        v.on_drag(|ev| {
+            if ev.kind is .Start { .Some(.BeginResize(height)) }
+            else if ev.kind is .Move || ev.kind is .End { .Some(.ResizePanel(output,ev.dy,Pull { bar, at: ev.x-ev.rect.x, span: ev.rect.w, level: -height, done: ev.kind is .End })) }
+            else { .Some(.LetGo) }
+        })
+        grip_input(mut v,bar,grip,false)
+    }
+}
+
+priv fn editor(s: Desk, pane: f32, mut v: ui.View<Action>) {
+    let muted = ink(mut v,12.0,grey(144))
+    let base = ui.Style { font: ui.Font.sized(15.0,ui.FACE_USER), bg: .Some(paper()), color: .Some(grey(237)), caret_ink: .Some(accent()), pressed_bg: .Some(grey(25)), hover_bg: .Some(grey(23)) }
+    let code = v.style(base)
+    let clear = v.style(ui.Style { color: .Some(ui.Color.srgb(0,0,0,0.0)), ..base })
+    let available = if s.compare { (pane-36.0)*0.5-55.0 } else { pane-80.0 }
+    let narrow = pane < 790.0
+    let done = passed(s.progress,s.items[s.idx].relative)
+    let bar: f32 = if done { PASS_BAR } else { 0.0 }
+    let dirty = source(s) != s.saved
+    v.col("right", ui.Box { h: .Fill, w: .Fill }) { mut v =>
+        v.col("bar",ui.Box { gap: 8.0, pad: ui.Insets.xy(18.0,16.0), style: v.style(ui.Style { bg: .Some(paper()) }) }) { mut v =>
+            if narrow { file_tabs(s,mut v,dirty) }
+            v.row("tools",ui.Box { align: .Center, gap: 4.0 }) { mut v =>
+                if !narrow { file_tabs(s,mut v,dirty) }
+                v.space()
+                if s.confirm {
+                    action(mut v,s.print,"cancel","Cancel",false,.Cancel)
+                    action(mut v,s.print,"discard","Discard edits",true,.Discard)
+                } else {
+                    if !s.starter.is_empty() {
+                        let back = !s.before.is_empty() && source(s) == s.starter
+                        action(mut v,s.print,"reset",if back { "Undo reset" } else { "Reset" },false,.Reset(back))
+                    }
+                    if advent_day(s.items[s.idx].relative) > 0 { action(mut v,s.print,"sync","Sync",false,.Sync) }
+                    action(mut v,s.print,"reload","Reload",false,.Reload)
+                    action(mut v,s.print,"save","Save",false,.Save)
+                    action(mut v,s.print,"check","Check",false,.Run(false))
+                    action(mut v,s.print,"run","Run tests",!done || dirty,.Run(true))
+                }
+            }
+        }
+        if s.compare {
+            v.row("comparison",ui.Box { pad: ui.Insets.xy(14.0,7.0), align: .Center, style: v.style(ui.Style { bg: .Some(grey(15)) }) }) { mut v =>
+                v.text_box("left","YOUR CODE",.Fill,.Hug,muted)
+                v.rect("spacer",ui.Box { w: .Fixed(56.0) })
+                v.text_box("right",if s.syntax.text == s.answer.syntax.text { "ANSWER · MATCH" } else { "ANSWER · READ ONLY" },.Fill,.Hug,muted)
+                v.text("close","×",ink(mut v,17.0,grey(210)))
+                v.on_click(.Answer)
+            }
+        }
+        // At the smallest window the bar borrows from the code, never the panels.
+        let room = std.num.max(std.num.min(v.height()-314.0,202.0),v.height()-314.0-bar)
+        let preferred = s.output_height ?? std.num.clamp((v.height()-700.0)*0.35+95.0,88.0,260.0)
+        let terminal = if s.output_closed { 38.0 } else { std.num.clamp(preferred,82.0,room-if s.player.visible { 118.0 } else { 38.0 }) }
+        let height = std.num.clamp(s.demo_height ?? (if v.height() < 1300.0 { 448.0-bar } else { 448.0 }),118.0,std.num.max(118.0,room-terminal))
+        let demo = if s.player.demo.frames.is_empty() { 0.0 } else if s.player.visible { height } else { 38.0 }
+        // The header, toolbar and shortcuts take about 180 points.
+        if !s.tests { hint_list(s,pane,v.height()-180.0-demo-terminal-bar,demo+terminal+30.0+bar,mut v) }
+        if s.tests {
+            v.scroll("tests${s.idx}",ui.Box { h: .Fill, pad: ui.Insets.xy(13.0,18.0), style: v.style(ui.Style { bg: .Some(paper()) }) }) { mut v =>
+                for j in 0..s.test_file.lines.len() {
+                    v.row("test$j",ui.Box {}) { mut v => reference_line(mut v,s.test_file,j,false,available) }
+                }
+            }
+        } else {
+            v.scroll("editor",ui.Box { h: .Fill, pad: ui.Insets.xy(13.0,18.0), style: v.style(ui.Style { bg: .Some(paper()) }) }) { mut v =>
+                let offset: u64 = 0
+                let count = if s.compare { s.pairs.len() } else { s.lines.len() }
+                for n in 0..=count {
+                    let pair = if s.compare && n < count { s.pairs[n] } else { Pair { left: n, right: std.u64.MAX, changed: false } }
+                    let i = if n == count { s.lines.len()-1 } else { pair.left }
+                    if n == count && (!s.compare || !s.lines[i].value.is_empty()) { break }
+                    if i == std.u64.MAX {
+                        v.row("added$n",ui.Box { gap: 9.0 }) { mut v =>
+                            v.rect("ln",ui.Box { w: .Fixed(23.0) })
+                            v.rect("empty",ui.Box { w: .Fill })
+                            v.rect("divider",ui.Box { w: .Fixed(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(grey(45)) }) })
+                            reference_line(mut v,s.answer,pair.right,true,available)
+                        }
+                        continue
+                    }
+                    let line = s.lines[i].value
+                    // Wide fields scroll internally. Let the native renderer follow the caret.
+                    let colored = !line.is_empty() && offset+line.len() <= s.syntax.colors.len() && v.measure_text(line,base.font) < available
+                    v.row("row$i",ui.Box { gap: 9.0, align: .Center }) { mut v =>
+                        let marked = for problem in s.client.problems { if problem.range.start.line == i { break true } } else { false }
+                        let label = if pair.changed { "−${i+1}" } else { "${i+1}" }
+                        v.text_box("ln",label,.Fixed(23.0),.Hug,if marked || pair.changed { ink(mut v,12.0,accent()) } else { muted })
+                        v.stack("code",ui.Box { w: .Fill, h: .Fixed(26.0) }) { mut v =>
+                            let field_style = if pair.changed {
+                                v.style(ui.Style { bg: .Some(ui.Color.srgb(49,16,23,1.0)), color: if colored { .Some(ui.Color.srgb(0,0,0,0.0)) } else { .Some(grey(237)) }, ..base })
+                            } else if colored { clear } else { code }
+                            v.text_field("field","",s.lines[i],ui.FieldSpec { h: .Fixed(26.0), style: field_style }) { move change => .Edit(i, move change) }
+                            // The first binding for a key wins, so an open list comes first.
+                            let listing = s.hints.row == i && !s.hints.items.is_empty()
+                            if listing {
+                                v.on_key(.Tab,ui.Mods {},.Accept(s.hints.picked))
+                                if s.hints.chosen { v.on_key(.Enter,ui.Mods {},.Accept(s.hints.picked)) }
+                                v.on_key(.Down,ui.Mods {},.Hint(true))
+                                v.on_key(.Up,ui.Mods {},.Hint(false))
+                                v.on_key(.Escape,ui.Mods {},.CloseHints)
+                            }
+                            v.on_key(.Space,ui.Mods { ctrl: true },.Suggest(i))
+                            v.on_key(.F { n: 1 },ui.Mods {},.Inspect(i,false))
+                            v.on_key(.F { n: 12 },ui.Mods {},.Inspect(i,true))
+                            v.on_key(.Escape,ui.Mods {},.Dismiss)
+                            v.on_key(.Enter,ui.Mods {},.Split(i))
+                            v.on_key(.Tab,ui.Mods {},.Indent(i))
+                            if i > 0 {
+                                v.on_key(.Up,ui.Mods {},.Focus(i-1))
+                                if s.lines[i].selection.anchor == 0 && s.lines[i].selection.caret == 0 { v.on_key(.Backspace,ui.Mods {},.Join(i)) }
+                            }
+                            if i+1 < s.lines.len() { v.on_key(.Down,ui.Mods {},.Focus(i+1)) }
+                            if colored { paint_tokens(mut v,line,s.syntax,offset) }
+                        }
+                        if s.compare {
+                            v.rect("divider",ui.Box { w: .Fixed(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(grey(45)) }) })
+                            reference_line(mut v,s.answer,pair.right,pair.changed,available)
+                        }
+                    }
+                    offset += line.len()+1
+                }
+            }
+        }
+        if done { pass_bar(s,mut v) }
+        if !s.player.demo.frames.is_empty() {
+            panel_divider(s,mut v,false,height,s.player.visible)
+            demo_view(s,pane,height-38.0,mut v)
+        }
+        v.row("keys",ui.Box { pad: ui.Insets.xy(14.0,8.0), style: v.style(ui.Style { bg: .Some(paper()) }) }) { mut v =>
+            v.text("keys",if s.tests { "READ ONLY   ·   Exercise tests" } else if pane < 590.0 { "F1  info    F12  definition" } else { "Ctrl S  save    Ctrl Enter  run    Tab  complete    F1  info    F12  definition" },muted)
+            v.space()
+            let count = s.client.problems.len()
+            let status = if count > 0 { "LSP · $count" } else if s.client.ready { "LSP" } else if s.client.uri.is_empty() { "Offline" } else { "LSP…" }
+            v.text("lsp",status,if count > 0 { ink(mut v,12.0,accent()) } else { muted })
+        }
+        panel_divider(s,mut v,true,terminal,!s.output_closed)
+        v.col("terminal",ui.Box { h: .Fixed(terminal), gap: if terminal < 120.0 { 6.0 } else { 16.0 }, pad: ui.Insets.xy(18.0,if terminal < 120.0 { 7.0 } else { 18.0 }), style: v.style(ui.Style { bg: .Some(paper()) }) }) { mut v =>
+            v.row("state",ui.Box {}) { mut v =>
+                v.text("title",if s.output_closed { "+ OUTPUT" } else { "- OUTPUT" },heading(mut v,18.0))
+                v.on_click(.ToggleOutput)
+                v.space()
+                v.text("status",s.status,ink(mut v,13.0,if s.success { ui.Color.srgb(116,220,163,1.0) } else if s.status == "Ready" { grey(160) } else { accent() }))
+            }
+            if !s.output_closed { v.scroll("log",ui.Box { h: .Fill, gap: 4.0 }) { mut v =>
+                if !s.client.note.is_empty() {
+                    v.text_box("note",s.client.note,.Fill,.Hug,ink(mut v,14.0,grey(239)))
+                    v.on_click(.Dismiss)
+                }
+                for j in 0..s.client.problems.len() {
+                    let problem = s.client.problems[j]
+                    let p = problem.range.start
+                    v.row("problem$j",ui.Box { gap: 10.0, pad: ui.Insets.xy(0.0,4.0), style: v.style(ui.Style { hover_bg: .Some(grey(26)) }) }) { mut v =>
+                        v.text("pos","${p.line+1}:${p.character+1}",ink(mut v,13.0,accent()))
+                        v.text_box("message",problem.message,.Fill,.Hug,ink(mut v,13.0,grey(224)))
+                    }
+                    v.on_click(.Jump(p.line,p.character))
+                }
+                let log = s.output.lines()
+                for i in 0..log.len() {
+                    v.text_box("line$i", log[i], .Fill, .Hug, ink(mut v,14.0,grey(200)))
+                }
+            } }
+        }
+    }
+}
+
+priv fn draw(s: Desk, mut v: ui.View<Action>) {
+    let done: u64 = 0
+    for item in s.items { if passed(s.progress,item.relative) { done += 1 } }
+    let edge = v.style(ui.Style { bg: .Some(paper()) })
+    v.col("desk",ui.Box { h: .Fill, gap: 1.0, style: edge }) { mut v =>
+        if s.menu { v.key(.Escape,ui.Mods {},.Modules) }
+        v.key(.Char { ch: 's' },ui.Mods { ctrl: true },.Save)
+        if !s.reading && !s.home { v.key(.Enter,ui.Mods { ctrl: true },.Run(true)) }
+        v.row("header",ui.Box { pad: ui.Insets.xy(gutter(v.width()),18.0), gap: 14.0, align: .Center, style: v.style(ui.Style { bg: .Some(paper()) }) }) { mut v =>
+            let lifted = !s.home && v.hover_within(ui.key("desk").child("header").child("brand"))
+            v.row("brand",ui.Box { w: .Hug, align: .Center, gap: 8.0 }) { mut v =>
+                if !s.print.logo.is_none() { v.image("mark",ui.Size { w: logo_width(), h: 32.0 },s.print.logo) } else { v.rect("mark",ui.Box { w: .Fixed(logo_width()), h: .Fixed(32.0) }) }
+                v.text("logo","Bloodpath",if lifted { v.style(ui.Style { color: .Some(accent()), font: ui.Font.sized(23.0,ui.FACE_USER+1) }) } else { heading(mut v,23.0) })
+            }
+            v.describe(0u8,"Home")
+            v.on_click(.Home)
+            if !s.timeline && !s.home { lesson_track(s,mut v) }
+            v.space()
+            if advent_day(s.items[s.idx].relative) == 0 { action(mut v,s.print,"timeline",if s.timeline { "Back to lesson" } else { "Skill timeline" },s.timeline,.Timeline) }
+            v.text("progress","$done / ${s.items.len()}",ink(mut v,13.0,grey(180)))
+            if v.width() >= 1460.0 && !s.home {
+                print_progress(mut v,s.print,"track",125.0,done.to_f32()/s.items.len().to_f32())
+            }
+        }
+        if s.home { home_view(s,mut v) } else if s.timeline { timeline_view(s,mut v) } else {
+            v.stack("body",ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                if s.reading { reader(s,mut v) } else { v.row("work",ui.Box { h: .Fill }) { mut v =>
+                    let width = work_split(s,v.width())
+                    guide(s,width,mut v)
+                    divider(s,width,mut v)
+                    editor(s,v.width()-width-DIVIDER,mut v)
+                } }
+                if !s.reading { spill_view(s,work_split(s,v.width())+DIVIDER,mut v) }
+                if s.menu { module_menu(s,mut v) } else { lesson_tooltip(s,mut v) }
+            }
+        }
+    }
+}

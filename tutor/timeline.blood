@@ -1,0 +1,90 @@
+namespace tutor
+
+@derive(std.Json)
+priv struct Finding { priv tag: str, priv kind: str, priv lesson: u64, priv previous: u64 }
+
+priv fn used(k: Knowledge, tag: str) -> bool {
+    k.expands.contains(tag) || k.utilizes.contains(tag) || k.assesses.contains(tag)
+}
+
+// A prerequisite is a demand for prior knowledge, not evidence of practice.
+priv fn inspect_skill(items: [Lesson], tag: str, mut issues: Vec<Finding>) {
+    let first: u64 = 0
+    let last: u64 = 0
+    let reused = false
+    let assessed = false
+    for i in 0..items.len() {
+        let k = items[i].spec.knowledge
+        let teach = k.teaches.contains(tag)
+        let use_it = used(k, tag)
+        if first == 0 && (k.r#requires.contains(tag) || k.assesses.contains(tag) || (use_it && !teach)) {
+            issues.push(Finding { tag: tag.clone(), kind: "missing foundation", lesson: i+1, previous: 0 })
+        }
+        if !teach && !use_it { continue }
+        if first > 0 && use_it { reused = true }
+        if first > 0 && k.assesses.contains(tag) { assessed = true }
+        if last > 0 && i - last >= 10 {
+            issues.push(Finding { tag: tag.clone(), kind: "long gap", lesson: i+1, previous: last })
+        }
+        if first == 0 && teach { first = i+1 }
+        last = i+1
+    }
+    if first > 0 && !reused { issues.push(Finding { tag: tag.clone(), kind: "no reuse", lesson: first, previous: 0 }) }
+    if first > 0 && !assessed { issues.push(Finding { tag: tag.clone(), kind: "unassessed", lesson: first, previous: 0 }) }
+}
+
+priv fn audit(items: [Lesson]) -> Vec<Finding> {
+    let issues: Vec<Finding> = []
+    for tag in all_tags(items) { inspect_skill(items, tag, mut issues) }
+    for i in 0..items.len() {
+        let tags = items[i].spec.knowledge.teaches
+        if tags.len() > 3 {
+            issues.push(Finding { tag: std.text.join(tags, " "), kind: "overloaded", lesson: i+1, previous: 0 })
+        }
+    }
+    issues
+}
+
+priv fn demonstrated(items: [Lesson], state: Progress) -> Vec<str> {
+    let earned: Vec<str> = []
+    for item in items {
+        if passed(state, item.relative) { add_tags(mut earned, item.spec.knowledge.assesses) }
+    }
+    earned
+}
+
+priv fn audit_text(issues: [Finding]) -> str {
+    let out = "${issues.len()} curriculum warnings\n"
+    for issue in issues {
+        let origin = if issue.previous > 0 { "${issue.previous} → " } else { "" }
+        out.push("  $origin${issue.lesson}  ${issue.kind}  ${issue.tag}\n")
+    }
+    out
+}
+
+test "audit catches missing foundations, orphans, gaps and overloads" {
+    let k = Knowledge { r#requires: [], teaches: ["#a","#b","#c","#d"], expands: [] }
+    let spec = Spec { title: "Start", difficulty: "beginner", estimated_minutes: 1, r#type: "exercise", knowledge: move k,
+        content: Content { lesson: "", hint: "", solution: "", practice: "" },
+        exercise: Exercise { source: "", tests: "", inputs: [] } }
+    let intro = Lesson { relative: "start", path: "", group: "", description: "", spec: move spec }
+    let items: Vec<Lesson> = [intro.clone()]
+    let other = intro.clone()
+    other.spec.knowledge.teaches.clear()
+    other.spec.knowledge.r#requires = ["#a"]
+    for _ in 0..10u64 { items.push(other.clone()) }
+    other.relative = "test"
+    other.spec.knowledge.assesses = ["#a"]
+    other.spec.knowledge.utilizes = ["#unknown"]
+    items.push(move other)
+    let text = audit_text(audit(items))
+    assert text.contains("1 → 12  long gap  #a")
+    assert text.contains("missing foundation  #unknown")
+    assert text.contains("overloaded")
+    assert text.contains("no reuse  #b")
+    assert text.contains("unassessed  #c")
+    assert !text.contains("unassessed  #a")
+    let state = Progress { version: 1, results: [Evidence { lesson: "test", passed: true, learned: [] }] }
+    assert demonstrated(items,state) == ["#a"]
+    assert learned(items,state).is_empty()
+}

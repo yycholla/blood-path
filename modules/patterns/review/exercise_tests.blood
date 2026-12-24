@@ -1,0 +1,9 @@
+namespace lab
+
+test "Select a distance rule" {
+    assert choose(.Combine, Device { km: 2 }, 300) == 2300
+    assert choose(.Difference, Device { km: 1 }, 1100) == -100
+    assert choose(.Difference, Device { km: 0 }, 0) == 0
+    assert choose(.Combine, Device { km: -1 }, -200) == -1200
+    assert choose(.Difference, Device { km: -1 }, -200) == -800
+}

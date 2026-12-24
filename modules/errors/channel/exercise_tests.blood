@@ -1,0 +1,12 @@
+namespace lab
+
+test "Parse a channel" {
+    assert channel(" 12 ") == 12
+    assert channel("0") == 0
+    assert channel("305") == 305
+    assert channel("oops") == 7
+    assert channel("-3") == 7
+    assert channel("1 2") == 7
+    assert channel(" 0 ") == 0
+    assert channel("18446744073709551616") == 7
+}

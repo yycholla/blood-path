@@ -1,0 +1,104 @@
+namespace tutor
+
+priv struct Reference {
+    priv syntax: Syntax = Syntax {}
+    priv lines: Vec<str> = []
+    priv offsets: Vec<u64> = []
+}
+
+priv fn reference(text: str) -> Reference needs { Grammar } {
+    let doc = Reference { syntax: highlight(text) }
+    let offset: u64 = 0
+    for line in text.lines() {
+        doc.lines.push(line.clone())
+        doc.offsets.push(offset)
+        offset += line.len()+1
+    }
+    move doc
+}
+
+priv fn answer_text(markdown: str) -> str {
+    let code = ""
+    let inside = false
+    for line in markdown.lines() {
+        if inside {
+            if line.trim() == "```" { return move code }
+            code.push("$line\n")
+        } else if line.trim() == "```blood" { inside = true }
+    }
+    markdown.clone()
+}
+
+@derive(Copy)
+priv struct Pair { priv left: u64, priv right: u64, priv changed: bool }
+
+priv fn align_changes(left: str, right: str) -> Vec<Pair> {
+    let rows: Vec<Pair> = []
+    let edits = diff.diff_lines(std.bytes.of_str(left),std.bytes.of_str(right))
+    let k: u64 = 0
+    while k < edits.len() {
+        let first = edits[k]
+        if first.op is .Equal {
+            for n in 0..first.a_len {
+                rows.push(Pair { left: first.a_start+n, right: first.b_start+n, changed: false })
+            }
+            k += 1
+            continue
+        }
+        // Pair adjacent deletions and insertions. Leave a blank opposite each extra line.
+        let a: u64 = 0
+        let b: u64 = 0
+        while k < edits.len() && !(edits[k].op is .Equal) {
+            a += edits[k].a_len
+            b += edits[k].b_len
+            k += 1
+        }
+        for n in 0..std.num.max(a,b) {
+            rows.push(Pair { left: if n < a { first.a_start+n } else { std.u64.MAX },
+                right: if n < b { first.b_start+n } else { std.u64.MAX }, changed: true })
+        }
+    }
+    move rows
+}
+
+priv fn reference_line(mut v: ui.View<Action>, doc: Reference, index: u64, changed: bool, width: f32) {
+    let green = ui.Color.srgb(128,214,162,1.0)
+    let bg = if changed { ui.Color.srgb(12,36,25,1.0) } else { paper() }
+    v.row("ref",ui.Box { w: .Fill, align: .Center, style: v.style(ui.Style { bg: .Some(bg) }) }) { mut v =>
+        if index < doc.lines.len() {
+            let line = doc.lines[index]
+            let label = if changed { "+${index+1}" } else { "${index+1}" }
+            v.text_box("no",label,.Fixed(32.0),.Hug,ink(mut v,12.0,if changed { green } else { grey(144) }))
+            if v.measure_text(line,ui.Font.sized(15.0,ui.FACE_USER)) < width {
+                v.stack("code",ui.Box { w: .Fill, h: .Fixed(26.0) }) { mut v =>
+                    paint_tokens(mut v,line,doc.syntax,doc.offsets[index])
+                }
+            } else {
+                v.text_box("wrap",line,.Fill,.Hug,ink(mut v,14.0,grey(230)))
+            }
+        } else { v.rect("blank",ui.Box { h: .Fixed(26.0) }) }
+    }
+}
+
+priv fn file_tab(mut v: ui.View<Action>, key: str, title: str, active: bool, move msg: Action) {
+    v.col(key,ui.Box { w: .Hug, gap: 6.0 }) { mut v =>
+        tab_label(mut v,"title",title,active,14.0)
+    }
+    v.on_click(move msg)
+}
+
+priv fn file_tabs(s: Desk, mut v: ui.View<Action>, dirty: bool) {
+    let spec = s.items[s.idx].spec.exercise
+    v.col("strip",ui.Box { w: .Hug, gap: 6.0 }) { mut v =>
+        v.row("files",ui.Box { w: .Hug, gap: 14.0, align: .Center }) { mut v =>
+            file_tab(mut v,"exercise",spec.source,!s.tests,.Tests(false))
+            if dirty { v.text("star","●",ink(mut v,11.0,accent())) }
+            file_tab(mut v,"tests",spec.tests,s.tests,.Tests(true))
+        }
+        let font = ui.Font.sized(14.0,ui.FACE_USER)
+        let source_width = v.measure_text(spec.source,font)
+        let extra = if dirty { 14.0+v.measure_text("●",ui.Font.sized(11.0,ui.FACE_USER)) } else { 0.0 }
+        let width = if s.tests { v.measure_text(spec.tests,font) } else { source_width }
+        tab_rule(mut v,s.print,if s.tests { source_width+14.0+extra } else { 0.0 },width)
+    }
+}

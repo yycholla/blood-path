@@ -1,0 +1,27 @@
+title = "Call signs"
+difficulty = "beginner"
+estimated_minutes = 5
+type = "exercise"
+
+[knowledge]
+requires = ["#functions", "#strings", "#integers"]
+teaches = ["#interpolation"]
+expands = ["#strings"]
+utilizes = ["#strings", "#integers"]
+assesses = []
+
+[content]
+lesson = "lesson.md"
+hint = "hint.md"
+solution = "solution.md"
+practice = "practice.md"
+
+[exercise]
+source = "exercise.blood"
+tests = "exercise_tests.blood"
+starter = "starter.txt"
+inputs = []
+function = "label"
+techniques = [
+    { kind = "result_interpolate", hint = "Use a dollar sign inside the quoted label to insert a changing value." },
+]

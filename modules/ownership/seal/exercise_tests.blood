@@ -1,0 +1,8 @@
+namespace lab
+
+test "Hand off a message" {
+    let text = "sent"
+    assert seal(move text) == "sent."
+    assert seal("") == "."
+    assert seal("Done.") == "Done.."
+}

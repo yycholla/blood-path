@@ -1,0 +1,6 @@
+namespace lab
+
+pub fn safe(temp: i64) -> bool {
+    // Your code here
+    true
+}

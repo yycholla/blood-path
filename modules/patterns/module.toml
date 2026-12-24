@@ -1,0 +1,3 @@
+title = "Design patterns"
+description = "Separate choices, conversions and state."
+lessons = ["strategy", "adapter", "review", "protocol", "state", "transfer", "survey"]

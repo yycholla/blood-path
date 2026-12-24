@@ -1,0 +1,194 @@
+namespace tutor
+
+priv extern service LanguageServer {
+    fn start(folder: [u8]) -> i32 = "tutor_lsp_start"
+    fn send(bytes: [u8]) -> i32 = "tutor_lsp_send"
+    fn read(mut bytes: [u8], wait: i32) -> i32 = "tutor_lsp_read"
+    fn stop() = "tutor_lsp_stop"
+}
+
+@derive(std.Json, Copy)
+priv struct Position { priv line: u64, priv character: u64 }
+@derive(std.Json, Copy)
+priv struct Span { priv start: Position, priv end: Position }
+@derive(std.Json)
+priv struct Problem { priv range: Span, priv message: str }
+@derive(std.Json)
+priv struct Report { priv uri: str, priv version: u64 = 0, priv diagnostics: Vec<Problem> }
+@derive(std.Json)
+priv struct Envelope { priv id: u64 = 0, priv method: str = "" }
+@derive(std.Json)
+priv struct Publication { priv params: Report }
+@derive(std.Json)
+priv struct Markup { priv value: str }
+@derive(std.Json)
+priv struct Info { priv contents: Markup }
+@derive(std.Json)
+priv struct HoverReply { priv result: Info }
+@derive(std.Json)
+priv struct Location { priv uri: str, priv range: Span }
+@derive(std.Json)
+priv struct DefinitionReply { priv result: Location }
+
+priv struct Client {
+    priv uri: str = ""
+    priv buffer: str = ""
+    priv incoming: std.bytes.Bytes = std.bytes.Bytes.new()
+    priv outgoing: std.bytes.Bytes = std.bytes.Bytes.new()
+    priv version: u64 = 1
+    priv sent: u64 = 0
+    priv ready: bool = false
+    priv pending: u64 = 0
+    priv serial: u64 = 1
+    priv definition: bool = false
+    priv problems: Vec<Problem> = []
+    priv note: str = ""
+    priv jump: Option<Position> = .None
+    priv polls: u64 = 0
+}
+
+priv fn file_uri(path: str) -> str {
+    let uri = "file://"
+    std.enc.push_percent(mut uri,path,.Path)
+    uri
+}
+
+priv fn queue_rpc(mut c: Client, method: str, params: str, id: u64) {
+    let tag = if id == 0 { "" } else { "\"id\":$id," }
+    let body = "{\"jsonrpc\":\"2.0\",$tag\"method\":\"$method\",\"params\":$params}"
+    c.outgoing.push_str("Content-Length: ${body.len()}\r\n\r\n$body")
+}
+
+// Lengths are bytes. Keep a partial UTF-8 sequence buffered until its frame is complete.
+priv fn frame(mut bytes: std.bytes.Bytes) -> Option<str> {
+    let i: u64 = 0
+    while i+4 <= bytes.len() {
+        if bytes.byte(i) == 13 && bytes.byte(i+1) == 10 && bytes.byte(i+2) == 13 && bytes.byte(i+3) == 10 {
+            let header = bytes.to_str_range(0,i) ?? return .None
+            if !header.starts_with("Content-Length:") { return .None }
+            let n = std.text.parse_u64(header[15..header.len()].trim()) ?? return .None
+            if n > bytes.len()-i-4 { return .None }
+            let body = bytes.to_str_range(i+4,i+4+n) ?? return .None
+            bytes.consume(i+4+n)
+            return .Some(move body)
+        }
+        i += 1
+    }
+    .None
+}
+
+priv fn sync_buffer(mut c: Client, text: str) {
+    if !c.ready || c.sent == c.version { return }
+    let uri = std.json.encode(c.uri)
+    let src = std.json.encode(text)
+    let version = c.version
+    if c.sent == 0 {
+        queue_rpc(mut c,"textDocument/didOpen","{\"textDocument\":{\"uri\":$uri,\"languageId\":\"blood\",\"version\":$version,\"text\":$src}}",0)
+    } else {
+        queue_rpc(mut c,"textDocument/didChange","{\"textDocument\":{\"uri\":$uri,\"version\":$version},\"contentChanges\":[{\"text\":$src}]} ",0)
+    }
+    c.sent = version
+}
+
+priv fn inspect(mut c: Client, text: str, point: Position, definition: bool) {
+    if !c.ready { return }
+    sync_buffer(mut c,text)
+    c.serial += 1
+    c.pending = c.serial
+    c.definition = definition
+    c.note = "Looking up symbol…"
+    let method = if definition { "definition" } else { "hover" }
+    let params = "{\"textDocument\":{\"uri\":${std.json.encode(c.uri)}},\"position\":${std.json.encode(point)}}"
+    let id = c.pending
+    queue_rpc(mut c,"textDocument/$method",params,id)
+}
+
+priv fn receive(mut c: Client, body: str, text: str) {
+    let msg = std.json.decode<Envelope>(body) ?? return
+    if msg.id == 1 && !c.ready {
+        if !body.contains("\"utf-8\"") { return }
+        c.ready = true
+        queue_rpc(mut c,"initialized","{}",0)
+        sync_buffer(mut c,text)
+    } else if msg.method == "textDocument/publishDiagnostics" {
+        let event = std.json.decode<Publication>(body) ?? return
+        if event.params.uri == c.uri && event.params.version == c.version {
+            c.problems = event.params.diagnostics.clone()
+        }
+    } else if msg.id != 0 && msg.id == c.pending {
+        c.pending = 0
+        if c.definition {
+            c.note = "No definition here"
+            let reply = std.json.decode<DefinitionReply>(body) ?? return
+            let pos = reply.result.range.start
+            if reply.result.uri == c.uri {
+                c.jump = .Some(pos)
+                c.note = "Definition on line ${pos.line+1}"
+            } else { c.note = "${reply.result.uri}  ·  line ${pos.line+1}" }
+        } else {
+            c.note = "No symbol information here"
+            let reply = std.json.decode<HoverReply>(body) ?? return
+            c.note = reply.result.contents.value.replace("```blood\n","").replace("```","").trim().clone()
+        }
+    }
+}
+
+priv fn disconnect(mut c: Client) needs { LanguageServer } {
+    LanguageServer.stop()
+    c = Client { note: "Blood LSP unavailable" }
+}
+
+priv fn pump(mut c: Client, text: str, wait: i32) needs { LanguageServer } {
+    if c.uri.is_empty() { return }
+    let buf: [u8; 8192] = [0u8; 8192]
+    for i in 0..8 {
+        if c.outgoing.len() > 0 {
+            let written = LanguageServer.send(c.outgoing.view_of())
+            if written < 0 { disconnect(mut c); return }
+            c.outgoing.consume(written.to_u64())
+        }
+        let n = LanguageServer.read(mut buf,if i == 0 { wait } else { 0 })
+        if n < 0 { disconnect(mut c); return }
+        if n == 0 { break }
+        c.incoming.push_bytes(buf[0..n.to_u64()])
+        if c.incoming.len() > 8388608 { disconnect(mut c); return }
+        loop {
+            let body = frame(mut c.incoming) ?? break
+            receive(mut c,body,text)
+        }
+    }
+}
+
+priv fn connect(folder: str, path: str, text: str) -> Client needs { LanguageServer } {
+    if LanguageServer.start(std.bytes.of_str(folder)) == 0 { return Client { note: "Blood LSP unavailable" } }
+    let c = Client { uri: file_uri(path), buffer: text.clone() }
+    let root = std.json.encode(file_uri(folder))
+    queue_rpc(mut c,"initialize","{\"rootUri\":$root,\"capabilities\":{\"general\":{\"positionEncodings\":[\"utf-8\"]}}}",1)
+    pump(mut c,text,0)
+    c
+}
+
+priv fn jump_to(mut s: Desk, mut cmds: ui.Cmds<Action>, line: u64, col: u64) {
+    if line >= s.lines.len() { return }
+    s.tests = false
+    s.lines[line].select(col,col)
+    cmds.focus(line_id(line))
+}
+
+priv fn poll_server(mut s: Desk, mut cmds: ui.Cmds<Action>) needs { LanguageServer } {
+    if s.client.uri.is_empty() { return }
+    sync_buffer(mut s.client,s.syntax.text)
+    pump(mut s.client,s.syntax.text,0)
+    if s.client.jump is .Some(pos) {
+        let row = pos.line
+        let col = pos.character
+        s.client.jump = .None
+        jump_to(mut s,mut cmds,row,col)
+    }
+    s.client.polls += 1
+    s.tick += 1
+    if s.client.polls < 30 || s.client.pending != 0 || !s.client.ready || s.client.outgoing.len() > 0 {
+        if s.client.polls > 100 { disconnect(mut s.client); return }
+        cmds.after(std.time.millis(if s.client.polls < 6 { 25 } else { 100 }),.Poll(s.tick))
+    }
+}

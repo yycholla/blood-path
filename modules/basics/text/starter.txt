@@ -1,0 +1,6 @@
+namespace lab
+
+pub fn site() -> str {
+    // Your code here
+    ""
+}

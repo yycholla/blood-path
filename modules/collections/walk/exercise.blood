@@ -1,0 +1,6 @@
+namespace lab
+
+pub fn sum(values: [i64]) -> i64 {
+    // Your code here
+    0
+}

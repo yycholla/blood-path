@@ -1,0 +1,15 @@
+namespace lab
+
+test "A virtual filesystem" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("site", "  Ridge\n")?
+        assert station("site") == "Ridge"
+        assert station("absent") == "unknown"
+        std.sys.write_text("blank", "   ")?
+        assert station("blank") == ""
+        std.sys.write_text("other", "  North Bay  ")?
+        assert station("other") == "North Bay"
+        std.sys.write_text("site", "Pine")?
+        assert station("site") == "Pine"
+    }
+}

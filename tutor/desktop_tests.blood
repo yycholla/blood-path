@@ -1,0 +1,620 @@
+namespace tutor
+
+test "VT interprets colors and carriage returns" {
+    let shown = terminal_text("\x1b[31merror\x1b[0m\n123\rX")
+    assert shown.contains("error")
+    assert shown.contains("X23")
+    assert !shown.contains("\x1b")
+}
+
+test "desktop edit, save, check, test, progress and external edit conflict" {
+    provide { std.sys.Host, Grammar, LanguageServer, PreviewHost } {
+        let tmp = std.r#test.TempDir.new()?
+        defer tmp.close_quiet()
+        let path = tmp.path()
+        let file = "$path/exercise.blood"
+        std.sys.write_text("$path/package.blood", "Package { name: \"lab\" }\n")?
+        std.sys.write_text(file, "namespace lab\n\npub fn sensors() -> u64 {\n    0\n}\n")?
+        std.sys.write_text("$path/exercise_tests.blood", "namespace lab\ntest \"count\" { assert sensors() == 3 }\n")?
+        std.sys.write_text("$path/solution.md","```blood\nnamespace lab\n\npub fn sensors() -> u64 {\n    3\n}\n```\n")?
+        let spec = Spec { title: "First", difficulty: "beginner", estimated_minutes: 7, r#type: "exercise",
+            knowledge: Knowledge { r#requires: [], teaches: ["#values"], expands: [] },
+            content: Content { lesson: "lesson.md", hint: "hint.md", solution: "solution.md", practice: "practice.md" },
+            exercise: Exercise { source: "exercise.blood", tests: "exercise_tests.blood", inputs: [] } }
+        let item = Lesson { relative: "modules/start/value", group: "First steps", description: "", path: path.clone(), spec: move spec }
+        let s = Desk { root: path.clone(), items: [move item], progress: load_progress(path)?, idx: 0 }
+        std.sys.write_text("$path/lesson.md","A value.\n\n```blood\n1 + 2\n```\n\n## Your turn\nChange a value.")?
+        load_lesson(mut s,0)
+        assert source(s) == read(file)
+        assert s.reading && s.article_blocks == 1 && s.pages[0].starts_with("## Your turn")
+        let book = ui.Scene.open<Action>(512,960.0,580.0)
+        let shell = ui.FakeShell {}
+        let body = ui.key("desk").child("body")
+        let article = body.child("reader").child("article")
+        let _ = book.step_with(s,mut shell,ui.OutlineText {},draw)
+        assert book.rect_of(article.child("copy0").child("example0")) is .Some(_)
+        assert book.rect_of(body.child("work")) is .None
+        book.input_with(mut s,.Activate { id: article.child("footer").child("start") },draw,update)
+        assert !s.reading
+        let _ = book.step_with(s,mut shell,ui.OutlineText {},draw)
+        assert book.rect_of(body.child("work").child("right")) is .Some(_)
+        // The task and the whole article stay beside the editor.
+        let side = body.child("work").child("guide")
+        assert book.rect_of(side.child("page0-0").child("example0")) is .Some(_)
+        let .Some(task) = book.rect_of(side.child("task")) else { assert false; return }
+        let .Some(steps) = book.rect_of(side.child("steps")) else { assert false; return }
+        assert task.h > 40.0 && steps.y+steps.h <= 580.0
+        book.input_with(mut s,.Activate { id: body.child("work").child("guide").child("info").child("read") },draw,update)
+        assert s.reading && source(s) == read(file)
+        book.close()
+        std.sys.write_text("$path/lesson.md","")?
+        load_lesson(mut s,0)
+        // Exercise navigation at minimum window width, including resume after a pass.
+        let next = Lesson { relative: "modules/basics/names", group: "Functions and choices", ..s.items[0].clone() }
+        let last = Lesson { relative: "modules/basics/seconds", ..next.clone() }
+        s.items.push(move next)
+        s.items.push(move last)
+        s.progress.results.push(Evidence { lesson: "modules/basics/names", passed: true, learned: [] })
+        let nav = ui.Scene.open<Action>(512,960.0,580.0)
+        let host = ui.FakeShell {}
+        let bar = ui.key("desk").child("header")
+        let _ = nav.step_with(s,mut host,ui.OutlineText {},draw)
+        assert s.player.visible
+        let right_pane = ui.key("desk").child("body").child("work").child("right")
+        let toggle = right_pane.child("demoBar").child("toggle")
+        let inline_trace = ui.key("desk").child("body").child("work").child("right").child("demo").child("stage").child("trace")
+        let readout = nav.rect_of(inline_trace.child("readout")) ?? ui.Rect.new(0.0,0.0,0.0,0.0)
+        assert readout.w > 0.0 && readout.y+readout.h <= 580.0
+        nav.input_with(mut s,.Activate { id: toggle },draw,update)
+        let _ = nav.step_with(s,mut host,ui.OutlineText {},draw)
+        let split = ui.key("desk").child("body").child("work").child("divider")
+        let handle = nav.rect_of(split) ?? ui.Rect.new(0.0,0.0,0.0,0.0)
+        let x = handle.x+4.0
+        let y = handle.y+50.0
+        // The red stroke starts at the pointer, reaches both ends and holds through a drag.
+        let stroke = split.child("ink").child("stroke")
+        assert nav.rect_of(stroke) is .None
+        nav.input_with(mut s,.Move { x, y },draw,update)
+        assert s.guide_grip.held && s.guide_grip.at == 50.0 && s.guide_grip.span == handle.h
+        nav.input_with(mut s,.Move { x, y: y+7.0 },draw,update)
+        assert s.guide_grip.at == 50.0 && s.guide_grip.near == 57.0
+        nav.input_with(mut s,.Tick { now_ns: 16000000 },draw,update)
+        let _ = nav.step_with(s,mut host,ui.OutlineText {},draw)
+        nav.input_with(mut s,.Tick { now_ns: 64000000 },draw,update)
+        let _ = nav.step_with(s,mut host,ui.OutlineText {},draw)
+        let first = nav.rect_of(stroke.child("tile0")) ?? ui.Rect.new(0.0,0.0,0.0,0.0)
+        assert first.y > handle.y && first.y < y
+        nav.input_with(mut s,.Tick { now_ns: 2000000000 },draw,update)
+        let _ = nav.step_with(s,mut host,ui.OutlineText {},draw)
+        let grown = nav.rect_of(stroke) ?? ui.Rect.new(0.0,0.0,0.0,0.0)
+        assert grown.y == handle.y && std.f32.abs(grown.h-handle.h) < 0.1 && grown.w == 5.0
+        nav.input_with(mut s,.Down { x, y },draw,update)
+        assert nav.is_dragging()
+        nav.input_with(mut s,.Move { x: x+90.0, y },draw,update)
+        let _ = nav.step_with(s,mut host,ui.OutlineText {},draw)
+        assert (nav.rect_of(split) ?? ui.Rect.new(0.0,0.0,0.0,0.0)).x == handle.x+90.0
+        assert s.guide_grip.held && !(nav.rect_of(stroke) is .None)
+        // The bar stops at its limit while the pointer runs on. It stays inked
+        // from end to end, and the jump throws drops that die out on their own.
+        nav.input_with(mut s,.Move { x: x+700.0, y },draw,update)
+        let _ = nav.step_with(s,mut host,ui.OutlineText {},draw)
+        nav.input_with(mut s,.Move { x: x+720.0, y: y+40.0 },draw,update)
+        assert s.guide_grip.near == 90.0
+        nav.input_with(mut s,.Tick { now_ns: 2400000000 },draw,update)
+        let _ = nav.step_with(s,mut host,ui.OutlineText {},draw)
+        let held = nav.rect_of(stroke) ?? ui.Rect.new(0.0,0.0,0.0,0.0)
+        assert std.f32.abs(held.h-handle.h) < 0.1
+        assert s.splash.pulling && !s.splash.drops.is_empty()
+        assert nav.rect_of(split.child("splash")) is .Some(_)
+        nav.input_with(mut s,.Up { x: x+900.0, y },draw,update)
+        assert !nav.is_dragging() && !s.splash.pulling
+        assert (s.guide_width ?? 0.0) == 531.0
+        let _ = nav.step_with(s,mut host,ui.OutlineText {},draw)
+        nav.input_with(mut s,.Move { x: 5.0, y: 5.0 },draw,update)
+        assert !s.guide_grip.held
+        nav.input_with(mut s,.Tick { now_ns: 4000000000 },draw,update)
+        let _ = nav.step_with(s,mut host,ui.OutlineText {},draw)
+        nav.input_with(mut s,.Tick { now_ns: 6000000000 },draw,update)
+        let _ = nav.step_with(s,mut host,ui.OutlineText {},draw)
+        assert nav.rect_of(stroke) is .None
+        for _ in 0..60 { let _ = update(mut s,.SplashTick,ui.Cmds.new<Action>()) }
+        assert s.splash.drops.is_empty() && !s.splash.ticking
+        assert guide_size(960.0,.Some(100.0)) == 334.0
+        assert source(s) == read(file)
+        let _ = nav.step_with(s,mut host,ui.OutlineText {},draw)
+        nav.input_with(mut s,.Activate { id: bar.child("module") },draw,update)
+        assert s.menu
+        let _ = nav.step_with(s,mut host,ui.OutlineText {},draw)
+        let dropdown = ui.key("desk").child("body").child("dropdown").child("modules")
+        nav.input_with(mut s,.Activate { id: dropdown.child("module1") },draw,update)
+        assert !s.menu && s.idx == 2
+        let _ = nav.step_with(s,mut host,ui.OutlineText {},draw)
+        let track_head = bar.child("constellation").child("head").child("center")
+        let start_head = nav.rect_of(track_head) ?? ui.Rect.new(0.0,0.0,0.0,0.0)
+        assert start_head.w > 0.0
+        for _ in 0..TRAVEL/2 {
+            let gen = s.sweep.generation
+            let _ = update(mut s,.LessonTick(gen),ui.Cmds.new<Action>())
+        }
+        nav.invalidate()
+        let _ = nav.step_with(s,mut host,ui.OutlineText {},draw)
+        let mid_head = nav.rect_of(track_head) ?? ui.Rect.new(0.0,0.0,0.0,0.0)
+        assert mid_head.x > start_head.x
+        let tip = ui.key("desk").child("body").child("tip").child("card")
+        for i in 1..3 {
+            let star = bar.child("constellation").child("path").child("step$i")
+            let box = nav.rect_of(star) ?? ui.Rect.new(0.0,0.0,0.0,0.0)
+            let cx = box.x+box.w*0.5
+            nav.input_with(mut s,.Move { x: cx, y: box.y+box.h*0.5 },draw,update)
+            let _ = nav.step_with(s,mut host,ui.OutlineText {},draw)
+            let card = nav.rect_of(tip) ?? ui.Rect.new(0.0,0.0,0.0,0.0)
+            assert card.w > 0.0 && card.x < cx && card.x+card.w > cx
+            assert s.idx == 2
+        }
+        nav.input_with(mut s,.Move { x: 10.0, y: 100.0 },draw,update)
+        let _ = nav.step_with(s,mut host,ui.OutlineText {},draw)
+        assert nav.rect_of(tip) is .None
+        nav.input_with(mut s,.Activate { id: bar.child("constellation").child("path").child("step1") },draw,update)
+        assert s.idx == 1
+        assert s.sweep.start == 0.5
+        for _ in 0..TRAVEL {
+            let gen = s.sweep.generation
+            let _ = update(mut s,.LessonTick(gen),ui.Cmds.new<Action>())
+        }
+        nav.invalidate()
+        let _ = nav.step_with(s,mut host,ui.OutlineText {},draw)
+        let arrived = nav.rect_of(track_head) ?? ui.Rect.new(0.0,0.0,0.0,0.0)
+        assert arrived.x == start_head.x
+        let _ = nav.step_with(s,mut host,ui.OutlineText {},draw)
+        nav.input_with(mut s,.Activate { id: bar.child("module") },draw,update)
+        let _ = nav.step_with(s,mut host,ui.OutlineText {},draw)
+        nav.input_with(mut s,.Key { key: .Escape },draw,update)
+        assert !s.menu
+        nav.close()
+        let tall = ui.Scene.open<Action>(512,1900.0,2100.0)
+        let _ = tall.step_with(s,mut host,ui.OutlineText {},draw)
+        let stage = tall.rect_of(inline_trace) ?? ui.Rect.new(0.0,0.0,0.0,0.0)
+        let editor_area = tall.rect_of(ui.key("desk").child("body").child("work").child("right").child("editor")) ?? ui.Rect.new(0.0,0.0,0.0,0.0)
+        assert stage.y > 1320.0 && stage.y < 1500.0
+        assert std.f32.abs(stage.x+stage.w*0.5-editor_area.x-editor_area.w*0.5) < 8.0
+        let sky = inline_trace.child("art").child("sky")
+        let original_art = tall.rect_of(sky) ?? ui.Rect.new(0.0,0.0,0.0,0.0)
+        assert original_art.w > 630.0 && original_art.h > 220.0
+        for key in ["demoDivider","outputDivider"] {
+            let grip = tall.rect_of(right_pane.child(key)) ?? ui.Rect.new(0.0,0.0,0.0,0.0)
+            let gx = grip.x+grip.w*0.5
+            let gy = grip.y+4.0
+            tall.input_with(mut s,.Down { x: gx, y: gy },draw,update)
+            assert tall.is_dragging()
+            tall.input_with(mut s,.Move { x: gx, y: gy+40.0 },draw,update)
+            let _ = tall.step_with(s,mut host,ui.OutlineText {},draw)
+            let moved = tall.rect_of(right_pane.child(key)) ?? ui.Rect.new(0.0,0.0,0.0,0.0)
+            assert std.f32.abs(moved.y-grip.y-40.0) < 1.0
+            tall.input_with(mut s,.Up { x: gx, y: gy+40.0 },draw,update)
+            let _ = tall.step_with(s,mut host,ui.OutlineText {},draw)
+        }
+        let resized_art = tall.rect_of(sky) ?? ui.Rect.new(0.0,0.0,0.0,0.0)
+        assert resized_art.w < original_art.w && resized_art.h < original_art.h
+        assert std.f32.abs(resized_art.w/resized_art.h-630.0/220.0) < 0.02
+        let output = right_pane.child("terminal")
+        let title = output.child("state").child("title")
+        tall.input_with(mut s,.Activate { id: title },draw,update)
+        let _ = tall.step_with(s,mut host,ui.OutlineText {},draw)
+        assert s.output_closed && tall.rect_of(output.child("log")) is .None
+        tall.input_with(mut s,.Activate { id: title },draw,update)
+        let _ = tall.step_with(s,mut host,ui.OutlineText {},draw)
+        assert !s.output_closed && tall.rect_of(output.child("log")) is .Some(_)
+        assert s.output_height == .Some(220.0) && s.demo_height == .Some(408.0)
+        s.items[1].relative = "modules/start/packs"
+        load_lesson(mut s,1)
+        tall.invalidate()
+        let _ = tall.step_with(s,mut host,ui.OutlineText {},draw)
+        let controls = right_pane.child("demoBar")
+        tall.input_with(mut s,.Activate { id: controls.child("live") },draw,update)
+        let rev = s.preview.revision
+        let _ = update(mut s,.PreviewRun(rev,false),ui.Cmds.new<Action>())
+        let _ = tall.step_with(s,mut host,ui.OutlineText {},draw)
+        assert s.preview.enabled && s.player.demo.modes == ["Bug","Fixed"]
+        assert tall.rect_of(controls.child("mode0")) is .Some(_)
+        tall.input_with(mut s,.Activate { id: controls.child("mode1") },draw,update)
+        assert !s.preview.enabled && s.player.alternate && s.player.demo.frames.len() == 2
+        let _ = tall.step_with(s,mut host,ui.OutlineText {},draw)
+        for _ in 0..2 {
+            tall.input_with(mut s,.Activate { id: toggle },draw,update)
+            let _ = tall.step_with(s,mut host,ui.OutlineText {},draw)
+        }
+        assert s.player.visible && s.player.alternate && s.demo_height == .Some(408.0)
+        s.demo_height = .None
+        s.output_height = .None
+        tall.close()
+        s.progress.results.clear()
+        s.items = [s.items[0].clone()]
+        load_lesson(mut s,0)
+        let w = ui.Scene.open<Action>(512,1360.0,860.0)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+        let strip = ui.key("desk").child("body").child("work").child("guide").child("strip")
+        let rule = strip.child("track").child("rule")
+        let initial = w.rect_of(rule) ?? ui.Rect.new(0.0,0.0,0.0,0.0)
+        w.input_with(mut s,.Activate { id: strip.child("tabs").child("tab1") },draw,update)
+        assert s.tab == 1
+        let _ = w.step_with(s,mut sh,ui.OutlineText {},draw)
+        w.input_with(mut s,.Tick { now_ns: 50_000_000 },draw,update)
+        let _ = w.step_with(s,mut sh,ui.OutlineText {},draw)
+        let middle = w.rect_of(rule) ?? ui.Rect.new(0.0,0.0,0.0,0.0)
+        w.input_with(mut s,.Tick { now_ns: 1_000_000_000 },draw,update)
+        let _ = w.step_with(s,mut sh,ui.OutlineText {},draw)
+        let landed = w.rect_of(rule) ?? ui.Rect.new(0.0,0.0,0.0,0.0)
+        assert initial.x < middle.x && middle.x < landed.x
+        assert initial.w > middle.w && middle.w > landed.w
+        let header = ui.key("desk").child("header")
+        let inline = ui.key("desk").child("body").child("work").child("right").child("demo")
+        let panel = w.rect_of(inline) ?? ui.Rect.new(0.0,0.0,0.0,0.0)
+        let code_area = w.rect_of(line_id(3)) ?? ui.Rect.new(0.0,0.0,0.0,0.0)
+        assert panel.w >= 630.0 && panel.y > code_area.y
+        assert panel.x <= code_area.x && panel.x+panel.w >= code_area.x+code_area.w
+        assert w.rect_of(line_id(3)) is .Some(_)
+        w.input_with(mut s,.Activate { id: toggle },draw,update)
+        assert !s.player.visible
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+        w.input_with(mut s,.Activate { id: header.child("timeline") },draw,update)
+        assert s.timeline
+        assert s.tags == ["#values"]
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+        let track = ui.key("desk").child("timeline").child("track0")
+        let node = track.child("row#values").child("chart").child("nodes").child("point0")
+        let point = w.rect_of(node) ?? ui.Rect.new(0.0,0.0,0.0,0.0)
+        assert point.w > 0.0
+        w.input_with(mut s,.Move { x: point.x+point.w*0.5, y: point.y+10.0 },draw,update)
+        let _ = w.step_with(s,mut sh,ui.OutlineText {},draw)
+        assert w.rect_of(ui.key("desk").child("timeline").child("legend").child("hint")) is .Some(_)
+        w.input_with(mut s,.Activate { id: node },draw,update)
+        assert !s.timeline
+        let _ = w.step_with(s,mut sh,ui.OutlineText {},draw)
+        w.input_with(mut s,.Activate { id: header.child("timeline") },draw,update)
+        let _ = w.step_with(s,mut sh,ui.OutlineText {},draw)
+        w.input_with(mut s,.Activate { id: track.child("row#values") },draw,update)
+        assert s.skill == "#values"
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+        w.input_with(mut s,.Activate { id: ui.key("desk").child("timeline").child("lessons#values").child("entry0") },draw,update)
+        assert !s.timeline
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+        let work = ui.key("desk").child("body").child("work")
+        let answer = work.child("guide").child("strip").child("tabs").child("tab4")
+        w.input_with(mut s,.Activate { id: answer },draw,update)
+        assert !s.compare && s.answer.syntax.text.is_empty()
+        let _ = w.step_with(s,mut sh,ui.OutlineText {},draw)
+        w.input_with(mut s,.Focus { id: line_id(3) },draw,update)
+        w.input_with(mut s,.Key { key: .Backspace },draw,update)
+        w.input_with(mut s,.Commit { text: "3" },draw,update)
+        defer PreviewHost.stop()
+        assert s.preview.enabled
+        let rev = s.preview.revision
+        let _ = update(mut s,.PreviewRun(rev-1,false),ui.Cmds.new<Action>())
+        assert s.preview.message == "Waiting for edits…"
+        let _ = update(mut s,.PreviewRun(rev,false),ui.Cmds.new<Action>())
+        let delay = std.sys.command("sleep")
+        delay.args = ["0.04"]
+        for _ in 0..205 {
+            let _ = std.sys.Process.run_status(delay)?
+            let _ = update(mut s,.PreviewRun(rev,true),ui.Cmds.new<Action>())
+            if s.preview.message.is_empty() || !s.preview.error.is_empty() { break }
+        }
+        assert s.preview.error.is_empty()
+        assert s.player.demo.frames[0].observed
+        assert s.player.demo.frames[0].count == 3
+        assert read(file) == s.saved && source(s) != s.saved
+        assert s.progress.results.is_empty()
+        let _ = update(mut s,.Source(false),ui.Cmds.new<Action>())
+        assert !s.preview.enabled && !s.player.demo.frames[0].observed
+        let _ = update(mut s,.PreviewRun(rev,true),ui.Cmds.new<Action>())
+        assert !s.player.demo.frames[0].observed
+        assert s.lines[3].value == "    3"
+        assert s.syntax.text == source(s)
+        assert s.pairs.is_empty()
+        let _ = w.step_with(s,mut sh,ui.OutlineText {},draw)
+        let files = work.child("right").child("bar").child("tools").child("strip").child("files")
+        w.input_with(mut s,.Activate { id: files.child("tests") },draw,update)
+        assert s.tests && !s.compare
+        let _ = w.step_with(s,mut sh,ui.OutlineText {},draw)
+        assert w.rect_of(line_id(3)) is .None
+        assert s.test_file.syntax.text == read("$path/exercise_tests.blood")
+        w.input_with(mut s,.Activate { id: files.child("exercise") },draw,update)
+        assert !s.tests && s.lines[3].value == "    3"
+        let _ = w.step_with(s,mut sh,ui.OutlineText {},draw)
+        w.input_with(mut s,.Focus { id: line_id(3) },draw,update)
+        assert s.syntax.colors[s.syntax.text.len()-4] == 5
+        w.input_with(mut s,.Commit { text: " // fn" },draw,update)
+        assert s.syntax.colors[s.syntax.text.len()-4] == 2
+        s.client = connect(path,file,source(s))
+        defer LanguageServer.stop()
+        let edited = source(s)
+        for _ in 0..40 { pump(mut s.client,edited,50); if s.client.ready { break } }
+        assert s.client.ready
+        s.lines[2].select(8,8)
+        let _ = w.step_with(s,mut sh,ui.OutlineText {},draw)
+        w.input_with(mut s,.Focus { id: line_id(2) },draw,update)
+        w.input_with(mut s,.Key { key: .F { n: 1 } },draw,update)
+        for _ in 0..40 { pump(mut s.client,edited,50); if s.client.pending == 0 { break } }
+        assert s.client.note.contains("sensors")
+        assert s.syntax.text == source(s)
+        assert save_source(mut s)
+        execute(mut s,false)?
+        assert s.success
+        assert s.progress.results.is_empty()
+        let _ = update(mut s,.Answer,ui.Cmds.new<Action>())
+        assert !s.compare && s.answer.syntax.text.is_empty()
+        execute(mut s,true)?
+        assert s.success
+        assert passed(load_progress(path)?, "modules/start/value")
+        w.invalidate()
+        let _ = w.step_with(s,mut sh,ui.OutlineText {},draw)
+        w.input_with(mut s,.Activate { id: answer },draw,update)
+        assert s.compare
+        assert s.pairs[3].changed
+        let _ = w.step_with(s,mut sh,ui.OutlineText {},draw)
+        // A passing value alone must not keep the answer unlocked.
+        s.items[s.idx].spec.exercise.function = "sensors"
+        s.items[s.idx].spec.exercise.techniques = [Technique { kind: "binding", target: "count", hint: "Name the count" }]
+        execute(mut s,true)?
+        assert !s.success && !s.compare && s.output.contains("Name the count")
+        assert !passed(load_progress(path)?, "modules/start/value")
+        s.lines[3].set("    0")
+        assert save_source(mut s)
+        execute(mut s,true)?
+        assert !s.success && !s.compare && s.pairs.is_empty()
+        assert s.output.contains("count") && s.output.contains("0 != 3")
+        assert !s.output.contains("query-v2") && !s.output.contains("rerun")
+        assert s.answer.syntax.text.is_empty()
+        let _ = update(mut s,.Answer,ui.Cmds.new<Action>())
+        assert !s.compare
+        std.sys.write_text(file,"external")?
+        assert !save_source(mut s)
+        assert read(file) == "external"
+    }
+}
+
+test "Tree-sitter classifies UTF-8 source and nested captures" {
+    provide { Grammar } {
+        let code = "pub fn name() -> str { \"café\" } // fn"
+        let partial = highlight("pub fn unfinished(")
+        assert partial.colors[0] == 1
+        let parsed = highlight(code)
+        assert parsed.colors.len() == code.len()
+        assert parsed.colors[0] == 1
+        assert parsed.colors[4] == 1
+        assert parsed.colors[17] == 6
+        assert parsed.colors[24] == 4
+        assert parsed.colors[code.len()-1] == 2
+    }
+}
+
+test "Blood LSP uses the unsaved exercise, clears diagnostics and locates definitions" {
+    provide { std.sys.Host, LanguageServer } {
+        let tmp = std.r#test.TempDir.new()?
+        defer tmp.close_quiet()
+        let folder = tmp.path()
+        let path = "$folder/exercise.blood"
+        std.sys.write_text("$folder/package.blood","Package { name: \"lab\" }")?
+        std.sys.write_text(path,"namespace lab\n")?
+        let bad = "namespace lab\npub fn score() -> u64 { \"wrong\" }\n"
+        let c = connect(folder,path,bad)
+        defer LanguageServer.stop()
+        for _ in 0..40 { pump(mut c,bad,50); if !c.problems.is_empty() { break } }
+        assert c.ready
+        assert c.problems.len() == 1
+        assert c.problems[0].range.start.line == 1
+        let good = "namespace lab\npub fn score() -> u64 { other() }\npriv fn other() -> u64 { 3 }\n"
+        c.version += 1
+        let p = Position { line: 1, character: 25 }
+        inspect(mut c,good,p,false)
+        for _ in 0..40 { pump(mut c,good,50); if c.pending == 0 && c.problems.is_empty() { break } }
+        assert c.problems.is_empty()
+        assert c.note.contains("other")
+        inspect(mut c,good,p,true)
+        for _ in 0..40 { pump(mut c,good,50); if c.pending == 0 { break } }
+        assert c.jump is .Some(_)
+        assert read(path) == "namespace lab\n"
+    }
+}
+
+test "split answer keeps unchanged lines aligned across asymmetric changes" {
+    let rows = align_changes("a\nb\nc\nd\n","a\nx\ny\nc\n")
+    assert rows.len() == 5
+    assert !rows[0].changed && rows[1].changed
+    assert rows[2].left == std.u64.MAX && rows[2].right == 2
+    assert rows[3].left == 2 && rows[3].right == 3 && !rows[3].changed
+    assert rows[4].right == std.u64.MAX
+    assert answer_text("Notes\n```blood\nlet x = 1\n```\nMore") == "let x = 1\n"
+}
+
+test "LSP keeps partial UTF-8 frames and ignores outdated reports" {
+    let c = Client { uri: "file:///lesson", version: 2 }
+    c.incoming.push_str("Content-Length: 2\r\n\r\n")
+    c.incoming.push_byte(195)
+    assert frame(mut c.incoming) is .None
+    c.incoming.push_byte(169)
+    c.incoming.push_str("Content-Length: 2\r\n\r\n{}")
+    assert (frame(mut c.incoming) ?? "") == "é"
+    assert (frame(mut c.incoming) ?? "") == "{}"
+    let p = Position { line: 0, character: 0 }
+    let problem = Problem { range: Span { start: p, end: p }, message: "error" }
+    let event = Publication { params: Report { uri: c.uri.clone(), version: 1, diagnostics: [move problem] } }
+    let report = "{\"method\":\"textDocument/publishDiagnostics\",\"params\":${std.json.encode(event.params)}}"
+    receive(mut c,report,"")
+    assert c.problems.is_empty()
+    c.version = 1
+    receive(mut c,report,"")
+    assert c.problems.len() == 1
+}
+
+test "test output lists failures once and retains compiler errors" {
+    let good = Observation { stop: "Complete", detail: "" }
+    let bad = Observation { stop: "Failed", detail: "blood failure: assert failed in lab:lab.Count#abc (exercise_tests.blood:8)\n2 != 4\n", stderr: "2 != 4" }
+    let slow = Observation { stop: "Timeout", detail: "" }
+    let report = TestReport { passed: 1, refusals: [], choices: [
+        TestChoice { name: "lab.Works", observation: .Some(move good) },
+        TestChoice { name: "lab.Count", observation: .Some(move bad) },
+        TestChoice { name: "lab.Loop", observation: .Some(move slow) }
+    ] }
+    assert test_output(std.json.encode(report),"",false) == "× Count  ·  exercise_tests.blood:8\n2 != 4\n\n× Loop\nTimeout"
+    let problem = Refusal { why: "expected u64" }
+    let refused = TestReport { choices: [], passed: 0, refusals: [problem.clone(),move problem] }
+    assert test_output(std.json.encode(refused),"",false) == "expected u64"
+    assert test_output("","compiler unavailable",false) == "compiler unavailable"
+}
+
+test "demo traces preserve boundaries, duplicates and early returns" {
+    assert demo_for("types/gate",false).frames[2].result == "go"
+    assert demo_for("types/gate",true).frames[2].result == "hold"
+    assert demo_for("collections/first",false).frames.len() == 3
+    assert demo_for("collections/first",true).frames[4].result == ".None"
+    assert demo_for("collections/clean",false).frames[4].result == "[0, 4, 10, 10]"
+    assert demo_for("collections/counterexample",false).frames[4].result == "false   expected true"
+    assert demo_for("collections/counterexample",true).frames[4].result == "true   expected true"
+    assert demo_for("errors/channel",false).frames[1].result == "0"
+    assert demo_for("models/maybe",false).frames[0].result == "missing"
+}
+
+test "demo playback ignores stale timers and stays in bounds when changing inputs" {
+    let path = "collections/first"
+    let p = Player { demo: demo_for(path,true), alternate: true }
+    let cmds = ui.Cmds.new<Action>()
+    control(mut p,path,.Toggle,mut cmds)
+    let g = p.generation
+    control(mut p,path,.Seek(4),mut cmds)
+    control(mut p,path,.Mode(false),mut cmds)
+    assert p.index == 2
+    control(mut p,path,.Play,mut cmds)
+    assert p.index == 0
+    control(mut p,path,.Tick(g),mut cmds)
+    assert p.clock == 0
+    for _ in 0..(3*DEMO_TICKS) {
+        let tick = p.generation
+        control(mut p,path,.Tick(tick),mut cmds)
+    }
+    assert !p.playing
+    assert p.index == 2
+}
+
+test "sky plates and instruments fit the native renderer" {
+    for id in ["start/packs","types/ticket","types/logic","types/gate","models/link","collections/walk","collections/clean"] {
+        let d = demo_for(id,true)
+        assert sky_pixels(d.sky).len() == 630*220*4
+        for i in 0..d.frames.len() {
+            let c = ui.canvas.Ctx.new(ui.Rect.new(0.0,0.0,630.0,220.0),0)
+            instruments(mut c,d,i,0.5)
+            assert c.len() > 0
+            assert c.len() < 256
+        }
+    }
+}
+
+test "illustrations keep exercise quantities separate from faulty results" {
+    let math = demo_for("start/math",false)
+    assert math.frames[2].count == 4
+    assert math.frames[2].result == "15 batteries   pictured 11"
+    assert demo_for("start/math",true).frames[2].result == "11 batteries   pictured 11"
+    assert demo_for("start/packs",true).frames[1].count == 4
+    assert demo_for("basics/shift",false).frames[1].result == "75 min"
+    assert demo_for("types/ticket",true).frames[0].result == "Trip: 65 min"
+    assert demo_for("patterns/survey",false).frames[4].result == "count = 3"
+    assert demo_for("collections/review",false).frames[3].result == "[-1, -1]"
+}
+
+test "airlock and inventory sprites fit their tiles" {
+    for kind in [Cargo.Sensor,Cargo.Crate,Cargo.Loose,Cargo.Rack,Cargo.RedBox,Cargo.BlueBox,Cargo.Stock] {
+        assert cargo_pixels(kind).len() == 96*104*4
+    }
+    let suit = astronaut_pixels(crew(0.0,false))
+    assert suit.len() == 80*80*4
+    assert suit[3] == 0
+    assert suit[(40*80+40)*4+3] == 255
+    assert crew(7.0,false).x < 196.0
+    assert crew(7.0,true).x > 196.0
+}
+
+test "the articulated suit changes at rest and replays identically" {
+    let idle = crew(0.0,false)
+    let pixels = astronaut_pixels(idle)
+    assert pixels == astronaut_pixels(idle)
+    let wave = Pose { time: 1.2, ..idle }
+    assert pixels != astronaut_pixels(wave)
+    let hit = false
+    for i in 0..(5*DEMO_TICKS+1) {
+        let t = i.to_f32()*DEMO_MS.to_f32()/1000.0
+        let p = crew(t,true)
+        assert p.y >= 77.0 && p.y <= 143.0
+        if p.flash > 0.0 { hit = true }
+        if std.f32.abs(p.x-196.0) < 20.0 { assert p.tuck > 0.9 }
+        let c = ui.canvas.Ctx.new(ui.Rect.new(0.0,0.0,630.0,220.0),0)
+        airlock(mut c,true,t)
+        assert c.len() < 256
+    }
+    assert hit
+    assert flow_width(196.0,1.0,1.0) < flow_width(310.0,1.0,1.0)
+    assert flow_width(425.0,1.0,0.0) == 0.0
+}
+
+test "scanner routes zero by the lesson predicate and preserves repeated readings" {
+    let clean = demo_for("collections/clean",false)
+    let cold = demo_for("collections/review",false)
+    assert clean.sky is .Scanner
+    assert cold.sky is .Scanner
+    assert clean.frames[1].label == "0"
+    assert scan_point(clean.frames[1].lit,1.0).y < 110.0
+    assert cold.frames[3].label == "0"
+    assert scan_point(cold.frames[3].lit,1.0).y > 110.0
+    assert cold.frames[3].result == "[-1, -1]"
+}
+
+test "preview compiler errors are returned without a frame" {
+    provide { std.sys.Host, PreviewHost } {
+        defer PreviewHost.stop()
+        let d = preview_cases("start/value",false)
+        let driver = preview_driver("start/value",false,mut d)
+        assert PreviewHost.start(std.bytes.of_str("namespace lab\npub fn sensors() -> u64 { missing_value }"),std.bytes.of_str(driver)) != 0
+        let delay = std.sys.command("sleep")
+        delay.args = ["0.04"]
+        let bytes = Vec.filled<u8>(32768,0)
+        let n = for _ in 0..205 {
+            let _ = std.sys.Process.run_status(delay)?
+            let result = PreviewHost.poll(mut bytes.items.slice_mut(0,32768))
+            if result != 0 { break result }
+        } else { 0 }
+        assert n < -4
+        let message = std.text.from_utf8_slice(bytes.view_of()[0..(-n-4).to_u64()]) ?? ""
+        assert message.contains("missing_value")
+    }
+}
+
+priv fn swell_probe(grip: Grip, mut v: ui.View<Action>) {
+    v.col("bar",ui.Box { h: .Fill }) { mut v =>
+        let ink = grip_ink(mut v,grip.held,grip)
+        v.rect("mark",ui.Box { w: .Fixed(5.0), h: .Fixed(ink.3) })
+    }
+}
+
+priv fn swell_at(mut scene: ui.Scene<Action>, mut host: ui.FakeShell, ms: u64, held: bool, at: f32) -> f32 {
+    scene.now_ns = ms*1000000
+    scene.invalidate()
+    let _ = scene.step_with(Grip { held, at, span: 400.0, near: at },mut host,ui.OutlineText {},swell_probe)
+    (scene.rect_of(ui.key("bar").child("mark")) ?? ui.Rect.new(0.0,0.0,0.0,0.0)).h
+}
+
+test "the swelling trails the pointer, lands on it and starts fresh on a new touch" {
+    let scene = ui.Scene.open<Action>(64,200.0,400.0)
+    let host = ui.FakeShell {}
+    let _ = swell_at(mut scene,mut host,16,false,50.0)
+    assert swell_at(mut scene,mut host,32,true,50.0) == 50.0
+    assert swell_at(mut scene,mut host,900,true,50.0) == 50.0
+    let _ = swell_at(mut scene,mut host,916,true,150.0)
+    let chasing = swell_at(mut scene,mut host,964,true,150.0)
+    assert chasing > 50.0 && chasing < 150.0
+    assert swell_at(mut scene,mut host,3000,true,150.0) == 150.0
+    // Let go, wait for the ink to gather, then touch far away.
+    let _ = swell_at(mut scene,mut host,3016,false,150.0)
+    let _ = swell_at(mut scene,mut host,6000,false,150.0)
+    let _ = swell_at(mut scene,mut host,6016,false,150.0)
+    assert swell_at(mut scene,mut host,6032,true,300.0) == 300.0
+}

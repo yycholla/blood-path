@@ -1,0 +1,50 @@
+namespace tutor
+
+priv extern service Grammar {
+    fn count(text: [u8], function: [u8], kind: [u8], target: [u8]) -> i32 = "tutor_preview_count"
+    fn highlight(text: [u8], mut colors: [u8]) = "tutor_highlight"
+}
+
+priv struct Syntax {
+    priv text: str = ""
+    priv colors: Vec<u8> = []
+}
+
+priv fn highlight(text: str) -> Syntax needs { Grammar } {
+    let colors: Vec<u8> = []
+    for _ in 0..text.len() { colors.push(0u8) }
+    Grammar.highlight(std.bytes.of_str(text), mut colors)
+    Syntax { text: text.clone(), colors: move colors }
+}
+
+priv fn token_color(kind: u8) -> ui.Color {
+    match kind {
+        1 => ui.Color.srgb(255,72,96,1.0)
+        2 => grey(147)
+        3 => ui.Color.srgb(255,147,126,1.0)
+        4 => ui.Color.srgb(239,214,164,1.0)
+        5 => ui.Color.srgb(255,174,128,1.0)
+        6 => ui.Color.srgb(193,190,235,1.0)
+        7 => grey(168)
+        _ => grey(237)
+    }
+}
+
+// Keep a single editable field underneath. Each run uses the same face and
+// advance as the field so the field still owns selection and hit testing.
+priv fn paint_tokens(mut v: ui.View<Action>, line: str, syntax: Syntax, offset: u64) {
+    v.row("tokens",ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(8.0,4.0), align: .Center, style: v.style(ui.Style { blocks_input: false }) }) { mut v =>
+        let start: u64 = 0
+        while start < line.len() {
+            let kind = syntax.colors[offset+start]
+            let end = start+1
+            while end < line.len() && syntax.colors[offset+end] == kind { end += 1 }
+            let font = ui.Font.sized(15.0, ui.FACE_USER)
+            let style = v.style(ui.Style { font, color: .Some(token_color(kind)), blocks_input: false })
+            let part = line[start..end]
+            let width = v.measure_text(part,font)
+            v.text_box("token$start",part,.Fixed(width),.Fill,style)
+            start = end
+        }
+    }
+}

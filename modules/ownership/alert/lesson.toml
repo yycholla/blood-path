@@ -1,0 +1,28 @@
+title = "Borrow or own"
+difficulty = "intermediate"
+estimated_minutes = 10
+type = "exercise"
+
+[knowledge]
+requires = ["#strings", "#bindings", "#interpolation", "#functions"]
+teaches = ["#borrowing", "#cloning"]
+expands = ["#strings"]
+utilizes = ["#strings"]
+assesses = []
+
+[content]
+lesson = "lesson.md"
+hint = "hint.md"
+solution = "solution.md"
+practice = "practice.md"
+
+[exercise]
+source = "exercise.blood"
+tests = "exercise_tests.blood"
+starter = "starter.txt"
+inputs = []
+function = "alert"
+techniques = [
+    { kind = "result_call", target = "clone", hint = "Make a copy with clone and return the copy after changing it." },
+    { kind = "call", target = "push", hint = "Use push inside this function." },
+]

@@ -1,0 +1,11 @@
+namespace lab
+
+test "Report a failure" {
+    assert interval(4)? == 4
+    assert (interval(0) ?? 99) == 99
+    assert (interval(0) ?? 42) == 42
+    assert interval(1)? == 1
+    assert interval(250)? == 250
+    // Catch the failure and read its position. at should be 0.
+    assert (interval(0) catch { std.Malformed { at } => at + 100 }) == 100
+}

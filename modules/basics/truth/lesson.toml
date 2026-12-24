@@ -1,0 +1,23 @@
+title = "Ask a yes or no question"
+difficulty = "beginner"
+estimated_minutes = 7
+type = "exercise"
+
+[knowledge]
+requires = ["#functions","#integers","#tests"]
+teaches = ["#booleans","#comparisons"]
+expands = ["#tests"]
+utilizes = ["#integers"]
+assesses = []
+
+[content]
+lesson = "lesson.md"
+hint = "hint.md"
+practice = "practice.md"
+solution = "solution.md"
+
+[exercise]
+source = "exercise.blood"
+tests = "exercise_tests.blood"
+starter = "starter.txt"
+inputs = []

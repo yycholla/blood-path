@@ -1,0 +1,5 @@
+namespace lab
+
+test "Supply check" {
+    assert packs() == 20
+}

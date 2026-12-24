@@ -1,0 +1,14 @@
+namespace lab
+
+test "Append a batch" {
+    let log: Vec<i64> = [7]
+    assert append_valid(mut log, [-1, 0, 2, 2, 8], .Short) == 3
+    assert log == [7, 0, 2, 2]
+    assert append_valid(mut log, [10, 11], .Long) == 1
+    assert append_valid(mut log, [], .Short) == 0
+    assert log == [7, 0, 2, 2, 10]
+    assert append_valid(mut log, [5, 6, 5], .Short) == 2
+    assert log == [7, 0, 2, 2, 10, 5, 5]
+    assert append_valid(mut log, [-1, 0, 6], .Long) == 2
+    assert log == [7, 0, 2, 2, 10, 5, 5, 0, 6]
+}

@@ -1,0 +1,23 @@
+title = "Audit the water ration"
+difficulty = "beginner"
+estimated_minutes = 10
+type = "practice"
+
+[knowledge]
+requires = ["#debugging", "#decimals","#comparisons","#conditions","#tests","#boundary-tests"]
+teaches = []
+expands = ["#decimals","#comparisons","#conditions","#tests","#boundary-tests"]
+utilizes = ["#comparisons", "#tests", "#decimals", "#conditions", "#debugging", "#boundary-tests"]
+assesses = ["#debugging", "#boundary-tests", "#decimals"]
+
+[content]
+lesson = "lesson.md"
+hint = "hint.md"
+practice = "practice.md"
+solution = "solution.md"
+
+[exercise]
+source = "exercise.blood"
+tests = "exercise_tests.blood"
+starter = "starter.txt"
+inputs = []

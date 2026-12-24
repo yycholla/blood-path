@@ -1,0 +1,28 @@
+title = "Hand off a message"
+difficulty = "intermediate"
+estimated_minutes = 10
+type = "exercise"
+
+[knowledge]
+requires = ["#strings", "#borrowing", "#cloning", "#mutable-borrows"]
+teaches = ["#moves"]
+expands = ["#borrowing", "#cloning"]
+utilizes = ["#strings"]
+assesses = []
+
+[content]
+lesson = "lesson.md"
+hint = "hint.md"
+solution = "solution.md"
+practice = "practice.md"
+
+[exercise]
+source = "exercise.blood"
+tests = "exercise_tests.blood"
+starter = "starter.txt"
+inputs = []
+function = "seal"
+techniques = [
+    { kind = "call", target = "clone", count = 0, hint = "This function already owns the message. Append to it directly without calling clone." },
+    { kind = "call", target = "push", hint = "Use push inside this function." },
+]

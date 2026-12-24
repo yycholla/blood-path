@@ -1,0 +1,99 @@
+namespace tutor
+
+priv fn home_lesson(relative: str, group: str, path: str) -> Lesson {
+    let spec = Spec { title: "Title $relative", difficulty: "beginner", estimated_minutes: 7, r#type: "exercise",
+        knowledge: Knowledge { r#requires: [], teaches: ["#values"], expands: [] },
+        content: Content { lesson: "lesson.md", hint: "hint.md", solution: "solution.md", practice: "practice.md" },
+        exercise: Exercise { source: "exercise.blood", tests: "exercise_tests.blood", inputs: [] } }
+    Lesson { relative: relative.clone(), group: group.clone(), description: "About.", path: path.clone(), spec: move spec }
+}
+
+priv fn home_pass(id: str) -> Evidence { Evidence { lesson: id.clone(), passed: true, learned: [] } }
+
+test "home cards resume modules and lead to lessons, Advent and back" {
+    provide { std.sys.Host, Grammar, LanguageServer, PreviewHost } {
+        let tmp = std.r#test.TempDir.new()?
+        defer tmp.close_quiet()
+        let path = tmp.path()
+        std.sys.write_text("$path/exercise.blood","namespace lab\n")?
+        std.sys.write_text("$path/lesson.md","Text.\n\n## Your turn\nTry.")?
+        let items: Vec<Lesson> = [home_lesson("modules/start/a","Start",path),home_lesson("modules/start/b","Start",path),
+            home_lesson("modules/types/c","Types",path),home_lesson("modules/types/d","Types",path)]
+        let progress = Progress { version: 1, results: [home_pass("modules/start/a"),home_pass("modules/start/b"),home_pass("modules/types/c")] }
+        let done = module_state(items,progress,0)
+        assert done.done == 2 && done.end == 2 && done.target == 0
+        let open = module_state(items,progress,2)
+        assert open.done == 1 && open.target == 3
+        let s = Desk { root: path.clone(), items: move items, progress: move progress, idx: 3 }
+        load_lesson(mut s,3)
+        go_home(mut s)
+        assert !s.advent.ready
+        let shell = ui.FakeShell {}
+        let home = ui.key("desk").child("home")
+        for size in [(960.0f32,580.0f32),(1360.0,860.0),(1920.0,1080.0)] {
+            let page = ui.Scene.open<Action>(512,size.0,size.1)
+            let _ = page.step_with(s,mut shell,ui.OutlineText {},draw)
+            assert page.rect_of(home.child("continue").child("go")) is .Some(_)
+            let .Some(a) = page.rect_of(home.child("grid0").child("card0")) else { assert false; return }
+            let .Some(b) = page.rect_of(home.child("grid0").child("card1")) else { assert false; return }
+            assert a.x+a.w <= b.x && b.x+b.w <= size.0 && a.h >= 150.0
+            assert page.rect_of(home.child("advent")) is .Some(_)
+            page.close()
+        }
+        let scene = ui.Scene.open<Action>(512,1360.0,860.0)
+        let _ = scene.step_with(s,mut shell,ui.OutlineText {},draw)
+        // The open lesson needs no reload. Unsaved edits survive the trip home.
+        s.lines[0].set("namespace lab // edit")
+        scene.input_with(mut s,.Activate { id: home.child("grid0").child("card1") },draw,update)
+        assert !s.home && s.idx == 3 && source(s).contains("// edit")
+        let _ = scene.step_with(s,mut shell,ui.OutlineText {},draw)
+        scene.input_with(mut s,.Activate { id: ui.key("desk").child("header").child("brand") },draw,update)
+        assert s.home && source(s).contains("// edit")
+        // A finished module opens at its first lesson and saves the edit.
+        let _ = scene.step_with(s,mut shell,ui.OutlineText {},draw)
+        scene.input_with(mut s,.Activate { id: home.child("grid0").child("card0") },draw,update)
+        assert !s.home && s.idx == 0 && read("$path/exercise.blood").contains("// edit")
+        let _ = scene.step_with(s,mut shell,ui.OutlineText {},draw)
+        scene.input_with(mut s,.Activate { id: ui.key("desk").child("header").child("brand") },draw,update)
+        let _ = scene.step_with(s,mut shell,ui.OutlineText {},draw)
+        scene.input_with(mut s,.Activate { id: home.child("advent") },draw,update)
+        let .Some(next) = s.route else { assert false; return }
+        assert next.mode == "advent" && next.target.is_empty() && !next.login
+        scene.close()
+        // From a puzzle, the brand asks the session for the course.
+        s.items[0].relative = "modules/day03/part1"
+        s.idx = 0
+        s.home = false
+        s.route = .None
+        let _ = update(mut s,.Home,ui.Cmds.new<Action>())
+        let .Some(back) = s.route else { assert false; return }
+        assert back.mode.is_empty() && !s.home
+    }
+}
+
+test "advent summary counts stars by day and tolerates damage" {
+    provide { std.sys.MemFs } {
+        assert !advent_summary(".").ready
+        std.sys.Fs.make_dir_all("advent")?
+        std.sys.write_text("advent/course.toml","not toml [")?
+        assert !advent_summary(".").ready
+        std.sys.write_text("advent/course.toml","title='Advent'\nlanguage='blood'\nversion='1'\nmodules=['day01']")?
+        std.sys.Fs.make_dir_all("advent/modules/day01")?
+        std.sys.write_text("advent/modules/day01/module.toml","title='Day 1'\ndescription='x'\nlessons=['part1','part2']")?
+        for part in ["part1","part2"] {
+            let at = "advent/modules/day01/$part"
+            std.sys.Fs.make_dir_all(at)?
+            for name in ["note","app.blood","tests.blood","package.blood"] { std.sys.write_text("$at/$name","x")? }
+            std.sys.write_text("$at/lesson.toml","title='T'\ndifficulty='easy'\nestimated_minutes=5\ntype='exercise'\n[content]\nlesson='note'\nhint='note'\nsolution='note'\npractice='note'\n[exercise]\nsource='app.blood'\ntests='tests.blood'\ninputs=[]\n[knowledge]\nrequires=[]\nteaches=['#$part']\nexpands=[]\n")?
+        }
+        std.sys.Fs.make_dir_all("advent/.progress")?
+        std.sys.write_text("advent/.progress/progress.json",std.json.encode(Progress { version: 1, results: [home_pass("modules/day01/part1")] }))?
+        for root in [".","./advent"] {
+            let a = advent_summary(root)
+            assert a.ready && a.days == [1] && a.stars == [1] && a.next == "Next: day 1, part 2"
+        }
+        std.sys.write_text("advent/.progress/progress.json","{")?
+        let bad = advent_summary(".")
+        assert bad.ready && bad.days.is_empty() && bad.next.contains("Cannot read")
+    }
+}

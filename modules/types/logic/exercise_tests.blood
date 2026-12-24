@@ -1,0 +1,13 @@
+namespace lab
+
+test "Combine two checks" {
+    assert safe(-3) == false
+    assert safe(-2) == true
+    assert safe(-1) == true
+    assert safe(0) == true
+    assert safe(3) == true
+    assert safe(5) == true
+    assert safe(6) == false
+    assert safe(40) == false
+    assert safe(-40) == false
+}

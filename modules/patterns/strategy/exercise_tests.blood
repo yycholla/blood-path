@@ -1,0 +1,10 @@
+namespace lab
+
+test "Strategy · choose a rule" {
+    assert score(.Highest, 4, 9) == 9
+    assert score(.Highest, -2, -3) == -2
+    assert score(.Total, 4, 9) == 13
+    assert score(.Total, -2, -3) == -5
+    assert score(.Highest, -9, -1) == -1
+    assert score(.Total, -4, 4) == 0
+}

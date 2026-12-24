@@ -1,0 +1,555 @@
+namespace tutor
+
+// Winter plates for Advent of Code. They reuse the lunar globe, cargo tiles
+// and articulated suit, but print on a square pixel grid with an ordered
+// dither instead of the rotated halftone screen.
+priv const GRID: u64 = 2
+
+// Rank of a cell in an 8 by 8 Bayer matrix, from 0 to 63. Neighbouring cells
+// get distant ranks, so a flat tone turns into an even pattern.
+priv fn bayer(col: u64, row: u64) -> u64 {
+    let rank: u64 = 0
+    let x = col%8
+    let y = row%8
+    for _ in 0..3 {
+        rank = rank*4+2*((x+y)%2)+y%2
+        x = x/2
+        y = y/2
+    }
+    rank
+}
+
+priv fn frost(col: u64, row: u64, light: f32) -> bool {
+    light > 0.0 && light*64.0 > bayer(col,row).to_f32()+0.5
+}
+
+// Fold the plane into one twelfth. The arm runs along the first axis, so one
+// arm and its branches draw all six.
+priv fn flake(x: f32, y: f32, r: f32, kind: u64, stroke: f32) -> bool {
+    let u = std.f32.abs(x)
+    let v = std.f32.abs(y)
+    if v > u*0.57735 {
+        let turned = u*0.5+v*0.86603
+        v = std.f32.abs(v*0.5-u*0.86603)
+        u = turned
+    }
+    if u > r { return false }
+    if v < stroke { return true }
+    let hub = r*(if kind%3 == 1 { 0.34f32 } else { 0.2f32 })
+    if std.f32.abs(u-hub) < stroke { return true }
+    let twigs: Vec<f32> = match kind%3 { 0 => [0.45,0.7], 1 => [0.66], _ => [0.36,0.56,0.76] }
+    for at in twigs {
+        let dx = u-at*r
+        let along = dx*0.5+v*0.86603
+        let reach = r*(if kind%3 == 1 { 0.32f32 } else { (1.06-at)*0.5 })
+        if along > 0.0 && along < reach && std.f32.abs(dx*0.86603-v*0.5) < stroke { return true }
+    }
+    false
+}
+
+priv fn within(x: f32, y: f32, left: f32, top: f32, right: f32, bottom: f32) -> bool {
+    x >= left && x < right && y >= top && y < bottom
+}
+
+priv fn disc(x: f32, y: f32, cx: f32, cy: f32, r: f32) -> bool {
+    (x-cx)*(x-cx)+(y-cy)*(y-cy) < r*r
+}
+
+// Lit from the upper left like the rest of the course.
+priv fn ball(x: f32, y: f32, cx: f32, cy: f32, r: f32) -> f32 {
+    let u = (x-cx)/r
+    let v = (y-cy)/r
+    let d = u*u+v*v
+    if d >= 1.0 { return -1.0 }
+    0.12+0.9*std.num.max(0.0,sun(u,v,std.f32.sqrt(1.0-d))+0.18)
+}
+
+priv fn puffs(x: f32, y: f32, cx: f32, cy: f32) -> f32 {
+    for i in 0..5 {
+        let n = i.to_f32()
+        let tone = ball(x,y,cx+n*n*3.2+n*4.0,cy-n*13.0,5.0+n*2.7)
+        if tone > 0.0 { return tone*(0.9-n*0.13) }
+    }
+    -1.0
+}
+
+priv fn pine(x: f32, y: f32, cx: f32, base: f32, h: f32) -> f32 {
+    let t = (base-y)/h
+    let u = x-cx
+    if t < 0.0 || t > 1.0 { return -1.0 }
+    if t < 0.1 { return if std.f32.abs(u) < h*0.035 { 0.12 } else { -1.0 } }
+    let tier = (t-0.1)/0.9*4.0
+    let k = tier-tier.to_u64().to_f32()
+    let half = h*0.29*(1.06-(t-0.1)/0.9)*(1.0-0.42*k)
+    if std.f32.abs(u) > half { return -1.0 }
+    // Snow settles along the lower lip of each bough.
+    let lip = k+0.12*std.f32.sin(u*0.9+tier)
+    if lip < 0.3 { 0.94-0.25*u/half } else { 0.25-0.16*u/half }
+}
+
+// A roof or ledge with a sagging blanket of snow.
+priv fn snowcap(x: f32, y: f32, left: f32, right: f32, top: f32) -> bool {
+    within(x,y,left-3.0,top-5.0,right+3.0,top+2.0+1.6*std.f32.sin(x*0.45))
+}
+
+priv fn drift(day: u64, x: f32) -> f32 {
+    let p = day.to_f32()*1.7
+    171.0+5.0*std.f32.sin(x/71.0+p)+2.5*std.f32.sin(x/23.0+p*2.0)
+}
+
+priv fn ridge(day: u64, x: f32, base: f32, tall: f32, pitch: f32) -> f32 {
+    let p = day.to_f32()*2.3+tall
+    let a = std.f32.abs(std.f32.sin(x/pitch+p))
+    let b = std.f32.abs(std.f32.sin(x/(pitch*0.37)+p*1.9))
+    base-tall*(0.7*a+0.3*b)
+}
+
+priv fn scenery(day: u64, x: f32, y: f32) -> f32 {
+    match day {
+        // The supply train under steam.
+        1 => {
+            for i in 0..5 {
+                let cx: f32 = [341.0f32,371.0,401.0,458.0,520.0][i]
+                if disc(x,y,cx,162.0,11.0) { return if disc(x,y,cx,162.0,4.0) { 0.95 } else if disc(x,y,cx,162.0,8.0) { 0.1 } else { 0.7 } }
+            }
+            if disc(x,y,558.0,162.0,11.0) { return if disc(x,y,558.0,162.0,8.0) { 0.1 } else { 0.7 } }
+            if snowcap(x,y,428.0,478.0,97.0) { return 0.96 }
+            if within(x,y,441.0,107.0,466.0,126.0) { return 1.0 }
+            if within(x,y,430.0,98.0,476.0,156.0) { return 0.34 }
+            if within(x,y,326.0,120.0,430.0,152.0) { return if ((x-326.0).to_u64()%26) < 3 { 0.92 } else { 0.12+0.8*bell((y-128.0)/9.0) } }
+            if within(x,y,342.0,96.0,356.0,120.0) || within(x,y,338.0,92.0,360.0,98.0) { return 0.55 }
+            if ball(x,y,390.0,119.0,10.0) > 0.0 { return ball(x,y,390.0,119.0,10.0) }
+            if y > 150.0 && y < 158.0 && x > 316.0 && x < 580.0 { return 0.5 }
+            if x > 500.0 && x < 572.0 {
+                let crate = cargo_light(.RedBox,0,(x-536.0)*1.35,(y-116.0)*1.35)
+                if crate > 0.0 { return crate }
+            }
+            puffs(x,y,349.0,82.0)
+        }
+        // A field robot between six coloured waypoints.
+        2 => {
+            for i in 0..6 {
+                let cx = 255.0+i.to_f32()*62.0
+                if disc(x,y,cx,118.0,11.0) { return if disc(x,y,cx,118.0,8.0) { 0.14+i.to_f32()*0.16 } else { 0.95 } }
+                if within(x,y,cx-1.5,128.0,cx+1.5,176.0) { return 0.7 }
+            }
+            for cx in [388.0f32,408.0,428.0] { if disc(x,y,cx,163.0,9.0) { return if disc(x,y,cx,163.0,4.0) { 0.85 } else { 0.3 } } }
+            if within(x,y,380.0,140.0,438.0,156.0) { return 0.75-(x-380.0)*0.007 }
+            cargo_light(.Sensor,0,x-409.0,y-106.0)
+        }
+        // Artificial rows still show through the wild trees.
+        3 => {
+            for i in 0..9 {
+                let tone = pine(x,y,222.0+i.to_f32()*46.0,176.0-(i%2).to_f32()*5.0,[92.0f32,68.0,112.0,76.0,126.0,72.0,104.0,82.0,96.0][i])
+                if tone > 0.0 { return tone }
+            }
+            -1.0
+        }
+        // Containers with damaged barcodes.
+        4 => {
+            if within(x,y,534.0,42.0,542.0,176.0) || within(x,y,370.0,42.0,596.0,49.0) { return if (x+y).to_u64()%10 < 4 { 0.25 } else { 0.8 } }
+            if within(x,y,403.0,49.0,405.0,77.0) { return 0.8 }
+            for i in 0..5 {
+                let left: f32 = [252.0f32,350.0,448.0,300.0,358.0][i]
+                let top: f32 = [138.0f32,138.0,138.0,100.0,72.0][i]
+                if i == 4 { if within(x,y,left,top,left+90.0,top+28.0) { return 0.16+0.5*(((x-left)/7.0).to_u64()%2).to_f32() }; continue }
+                if i == 3 && snowcap(x,y,left,left+58.0,top) { return 0.97 }
+                if within(x,y,left,top,left+94.0,top+37.0) {
+                    if within(x,y,left+22.0,top+10.0,left+72.0,top+28.0) {
+                        let bar = ((x-left)/4.0).to_u64()
+                        return if print_noise(bar,i,5)%3 == 0 { 0.02 } else { 0.98 }
+                    }
+                    return if x < left+3.0 || y < top+3.0 { 0.9 } else { 0.3+0.12*std.f32.sin(x*0.8) }
+                }
+            }
+            -1.0
+        }
+        // Three stacks and a row of lit windows.
+        5 => {
+            for i in 0..3 {
+                let cx = 296.0+i.to_f32()*52.0
+                if within(x,y,cx-9.0,66.0,cx+9.0,120.0) { return if y < 74.0 { 0.97 } else { 0.62-0.03*(x-cx) } }
+                let smoke = puffs(x,y,cx+2.0,56.0)
+                if smoke > 0.0 { return smoke }
+            }
+            if x >= 270.0 && x < 550.0 {
+                let bay = (x-270.0)/56.0
+                let k = bay-bay.to_u64().to_f32()
+                let top = 116.0-24.0*(1.0-k)
+                if y >= top-5.0 && y < top { return 0.97 }
+                if within(x,y,270.0,top,550.0,177.0) {
+                    if within(k*56.0,y,14.0,130.0,42.0,148.0) { return if (k*56.0-28.0 < 1.0 && k*56.0-28.0 > -2.0) { 0.1 } else { 1.0 } }
+                    return 0.32-0.12*k
+                }
+            }
+            -1.0
+        }
+        // Tower above a wired grid of runway lights.
+        6 => {
+            if snowcap(x,y,438.0,500.0,62.0) { return 0.97 }
+            if within(x,y,436.0,66.0,502.0,92.0) { return if ((x-436.0).to_u64()%17) < 2 || y > 89.0 { 0.12 } else { 0.95-(x-436.0)*0.006 } }
+            if within(x,y,428.0,92.0,510.0,98.0) { return 0.7 }
+            if within(x,y,453.0,98.0,485.0,177.0) { return 0.55-0.012*(x-453.0) }
+            if within(x,y,468.0,36.0,470.0,62.0) { return 0.8 }
+            for row in 0..3 {
+                for col in 0..4 {
+                    let cx = 236.0+col.to_f32()*54.0
+                    let cy = 96.0+row.to_f32()*33.0
+                    let d = std.f32.sqrt((x-cx)*(x-cx)+(y-cy)*(y-cy))
+                    if d < 5.0 { return 1.0 }
+                    if d < 15.0 { return 0.6*bell(d/8.0) }
+                }
+            }
+            for row in 0..3 { if within(x,y,236.0,95.0+row.to_f32()*33.0,398.0,97.0+row.to_f32()*33.0) { return 0.4 } }
+            for col in 0..4 { if within(x,y,235.0+col.to_f32()*54.0,96.0,237.0+col.to_f32()*54.0,164.0) { return 0.4 } }
+            -1.0
+        }
+        // The cone keeps its snow except where the lava runs.
+        7 => {
+            let cx: f32 = 410.0
+            let half = 24.0+(y-62.0)*1.25
+            let u = x-cx
+            if y > 62.0+3.0*std.f32.sin(u*0.4) && std.f32.abs(u) < half {
+                let run = std.f32.abs(u-9.0*std.f32.sin(y*0.07))
+                if run < 4.0+(y-62.0)*0.03 { return 1.0 }
+                if run < 9.0+(y-62.0)*0.05 { return 0.04 }
+                let line = 104.0+11.0*std.f32.sin(u*0.13)+5.0*std.f32.sin(u*0.41)
+                let lit = 0.5-0.45*u/half
+                return if y < line { 0.42+lit*0.58 } else { 0.07+lit*0.42 }
+            }
+            let plume = puffs(x,y,414.0,52.0)
+            if plume > 0.0 { plume*0.8 } else { -1.0 }
+        }
+        // Two peaks and the guarded way between them.
+        8 => {
+            if disc(x,y,415.0,160.0,23.0) || within(x,y,392.0,160.0,438.0,178.0) {
+                return if disc(x,y,415.0,160.0,18.0) || within(x,y,397.0,160.0,433.0,178.0) { 0.015 } else if ((x+y*0.5).to_u64()%9) < 2 { 0.2 } else { 0.9 }
+            }
+            for i in 0..2 {
+                let cx: f32 = [330.0f32,500.0][i]
+                let top: f32 = [44.0f32,62.0][i]
+                let u = x-cx+5.0*std.f32.sin(y*0.11)
+                let half = (y-top)*0.92
+                if half > 0.0 && std.f32.abs(u) < half {
+                    let cap = y < top+40.0+9.0*std.f32.sin(u*0.35)
+                    return if u < 0.0 { if cap { 1.0 } else { 0.52 } } else { if cap { 0.48 } else { 0.13 } }
+                }
+            }
+            -1.0
+        }
+        // Soft serve outside the parlour.
+        9 => {
+            for i in 0..4 {
+                let n = i.to_f32()
+                let tone = ball(x*0.62,y,322.0*0.62+(3.0-n)*0.6,104.0-n*15.0,19.0-n*4.4)
+                if tone > 0.0 { return 0.4+0.6*tone }
+            }
+            let half = (178.0-y)*0.38
+            if y > 108.0 && std.f32.abs(x-322.0) < half { return if (x+y).to_u64()%11 < 2 || (y-x+800.0).to_u64()%11 < 2 { 0.12 } else { 0.62 } }
+            if snowcap(x,y,410.0,560.0,82.0) { return 0.97 }
+            if within(x,y,404.0,84.0,566.0,106.0+4.0*std.f32.sin((x-404.0)*0.29)) { return if ((x-404.0)/11.0).to_u64()%2 == 0 { 0.95 } else { 0.14 } }
+            if within(x,y,414.0,84.0,556.0,177.0) {
+                if within(x,y,430.0,120.0,498.0,154.0) { return 0.98 }
+                if within(x,y,514.0,120.0,542.0,177.0) { return 0.08 }
+                return 0.36
+            }
+            -1.0
+        }
+        // Time crystals standing in the ice.
+        10 => {
+            for i in 0..7 {
+                let cx: f32 = [262.0f32,304.0,352.0,398.0,452.0,500.0,548.0][i]
+                let h: f32 = [46.0f32,82.0,58.0,112.0,74.0,96.0,50.0][i]
+                let lean: f32 = [-0.2f32,0.08,-0.1,0.05,0.16,-0.06,0.2][i]
+                let u = x-cx-(174.0-y)*lean
+                let t = (174.0-y)/h
+                if t < 0.0 || t > 1.0 { continue }
+                let half = h*0.14*std.num.min(1.0,(1.0-t)*3.6)
+                if std.f32.abs(u) > half { continue }
+                if u < -half*0.35 { return 0.9 }
+                if u < half*0.45 { return 0.4+0.35*t }
+                return 0.13
+            }
+            -1.0
+        }
+        // Racking filled with the course's own cargo tiles.
+        11 => {
+            for level in [84.0f32,130.0,175.0] { if within(x,y,226.0,level-3.0,580.0,level) { return 0.9 } }
+            if y > 38.0 && y < 177.0 { for post in [226.0f32,344.0,462.0,577.0] { if within(x,y,post,38.0,post+3.0,177.0) { return 0.75 } } }
+            for i in 0..18 {
+                let cx = 258.0+(i%6).to_f32()*58.0
+                let cy = 62.0+(i/6).to_f32()*46.0
+                if std.f32.abs(x-cx) > 22.0 || std.f32.abs(y-cy) > 20.0 { continue }
+                if i == 4 || i == 9 { continue }
+                let kind = [Cargo.Crate,Cargo.RedBox,Cargo.Stock,Cargo.Rack][i%4]
+                let tone = cargo_light(kind,i%7,(x-cx)*2.4,(y-cy)*2.4)
+                if tone > 0.0 { return tone }
+            }
+            -1.0
+        }
+        // The workshop, with a star on the tree.
+        _ => {
+            if flake(x-300.0,y-47.0,15.0,1,1.7) { return 1.0 }
+            let tree = pine(x,y,300.0,178.0,124.0)
+            if tree > 0.0 {
+                for i in 0..9 { if disc(x,y,300.0+(i%3).to_f32()*15.0-15.0-(i/3).to_f32()*4.0+4.0,156.0-(i/3).to_f32()*29.0,3.4) { return 1.0 } }
+                return tree*0.72
+            }
+            if within(x,y,506.0,52.0,526.0,96.0) { return if y < 58.0 { 0.97 } else { 0.4 } }
+            let eave = 72.0+std.f32.abs(x-460.0)*0.55
+            if std.f32.abs(x-460.0) < 100.0 && y >= eave-9.0 && y < eave+4.0+1.5*std.f32.sin(x*0.4) { return 0.97 }
+            if within(x,y,376.0,eave,544.0,177.0) {
+                if disc(x,y,460.0,102.0,9.0) { return 0.99 }
+                for left in [392.0f32,500.0] { if within(x,y,left,130.0,left+30.0,154.0) { return if std.f32.abs(x-left-15.0) < 1.5 || std.f32.abs(y-142.0) < 1.5 { 0.05 } else { 0.99 } } }
+                if within(x,y,444.0,130.0,476.0,177.0) { return if disc(x,y,460.0,142.0,8.0) && !disc(x,y,460.0,142.0,4.0) { 0.9 } else { 0.07 } }
+                return if (y.to_u64()%9) < 1 { 0.1 } else { 0.42 }
+            }
+            puffs(x,y,516.0,44.0)*0.8
+        }
+    }
+}
+
+priv fn winter_light(day: u64, x: f32, y: f32) -> f32 {
+    let ground = drift(day,x)
+    if y >= ground {
+        let slope = drift(day,x+4.0)-drift(day,x-4.0)
+        let deep = (y-ground)/49.0
+        if day == 10 {
+            // Swept ice, scored by long reflections.
+            let score = std.f32.sin(x*0.045+y*0.9)*std.f32.sin(y*0.55)
+            return 0.42-0.25*deep+0.4*std.num.max(0.0,score)
+        }
+        return std.num.clamp(0.95-0.62*deep+slope*0.07,0.05,1.0)
+    }
+    let tone = scenery(day,x,y)
+    if tone >= 0.0 { return tone+0.001 }
+    for side in 0..2 {
+        let near = pine(x,y,[26.0f32,607.0][side],180.0,[108.0f32,88.0][side])
+        if near > 0.0 { return near*0.8 }
+    }
+    let close = ridge(day,x,172.0,42.0,88.0)
+    if y >= close { return 0.62*bell((y-close)/(9.0+3.0*std.f32.sin(x*0.3))) }
+    let far = ridge(day,x,150.0,64.0,133.0)
+    if y >= far { return 0.36*bell((y-far)/(10.0+4.0*std.f32.sin(x*0.21))) }
+    let moon = globe((x-214.0)/25.0,(y-50.0)/25.0,0.6)
+    if moon > 0.0 { return std.num.min(1.0,moon) }
+    // Three broad crystals, turned by day. Then a faint curtain of aurora.
+    for i in 0..3 {
+        let cx: f32 = [58.0f32,300.0,592.0][i]
+        let cy: f32 = [54.0f32,34.0,62.0][i]
+        if flake(x-cx,y-cy,[19.0f32,13.0,16.0][i],day+i,1.3) { return 0.92 }
+    }
+    let band = 58.0+17.0*std.f32.sin(x/84.0+day.to_f32())
+    0.27*bell((y-band)/(if y < band { 34.0f32 } else { 13.0f32 }))*(0.6+0.4*std.f32.sin(x/9.0+2.0*std.f32.sin(x/31.0)))-0.035
+}
+
+priv fn winter_pixels(day: u64) -> Vec<u8> {
+    let pixels = Vec.filled<u8>(630*220*4,255)
+    for row in 0..220/GRID {
+        for col in 0..630/GRID {
+            let light = winter_light(day,(col*GRID+1).to_f32(),(row*GRID+1).to_f32())
+            let on = frost(col,row,light)
+            // Full light marks lava on day 7 and the tree's lights on day 12.
+            let ember = light > 1.0005 && (day == 7 || day == 12)
+            // Loose snow, kept off the ground and the moon.
+            let speck = !on && row < 82 && print_noise(col,row,day+17)%211 == 0
+            let tone: u8 = if on { 236 } else if speck { 205 } else { 9 }
+            for dy in 0..GRID {
+                for dx in 0..GRID {
+                    let at = ((row*GRID+dy)*630+col*GRID+dx)*4
+                    pixels[at] = tone
+                    pixels[at+1] = if ember { 46 } else { tone }
+                    pixels[at+2] = if ember { 73 } else { tone }
+                }
+            }
+        }
+    }
+    move pixels
+}
+
+// The same articulated suit, dressed for the season. One sample fills one grid
+// cell, so the figure stands twice as tall as it does in the airlock.
+priv fn winter_suit(p: Pose) -> Vec<u8> {
+    let blank = SuitRaster { depth: Vec.filled<f32>(6400,-100.0), light: Vec.filled<f32>(6400,0.0),
+        cos: std.f32.cos(p.roll), sin: std.f32.sin(p.roll), ox: 40.0, oy: 42.0 }
+    let body = SuitRaster { depth: blank.depth.clone(), light: blank.light.clone(), ..blank }
+    let cap = SuitRaster { depth: blank.depth.clone(), light: blank.light.clone(), ..blank }
+    let trim = SuitRaster { depth: blank.depth.clone(), light: blank.light.clone(), ..blank }
+    articulate(mut body,p)
+    let sway = std.f32.sin(p.time*2.6)*1.6
+    segment(mut cap,-4.0,-29.0,6.0,-29.0,13.0,6.2,.Cloth)
+    segment(mut cap,1.0,-31.0,-7.0,-35.0,13.0,4.4,.Cloth)
+    segment(mut cap,-7.0,-35.0,-15.0,-32.0+sway,13.0,3.0,.Cloth)
+    segment(mut trim,-9.0,-26.0,11.0,-26.0,17.0,3.2,.Helmet)
+    segment(mut trim,-17.0,-29.0+sway,-17.0,-29.0+sway,17.0,3.8,.Helmet)
+    // A scarf hides the collar and trails behind the pack.
+    segment(mut cap,-7.0,-8.0,9.0,-8.0,15.0,2.8,.Cloth)
+    segment(mut cap,-8.0,-8.0,-20.0,-4.0+sway,15.0,2.4,.Cloth)
+    let solid = Vec.filled<bool>(6400,false)
+    for i in 0..6400 { solid[i] = std.num.max(body.depth[i],std.num.max(cap.depth[i],trim.depth[i])) > -90.0 }
+    let pixels = Vec.filled<u8>(6400*4,0)
+    for row in 1..79 {
+        for col in 1..79 {
+            let i = row*80+col
+            if !solid[i] {
+                // A dark keyline lifts the figure off the dithered scene.
+                if solid[i-1] || solid[i+1] || solid[i-80] || solid[i+80] { pixels[i*4] = 9; pixels[i*4+1] = 9; pixels[i*4+2] = 9; pixels[i*4+3] = 255 }
+                continue
+            }
+            let white = trim.depth[i] > std.num.max(body.depth[i],cap.depth[i])
+            let red = !white && cap.depth[i] > body.depth[i]
+            let light = if white { 0.95f32 } else if red { 0.5+cap.light[i]*0.7 } else { body.light[i]*1.15+0.04 }
+            let on = frost(col,row,light)
+            pixels[i*4] = if !on { if red { 96 } else { 9 } } else if red { 245 } else { 240 }
+            pixels[i*4+1] = if !on { if red { 14 } else { 9 } } else if red { 46 } else { 240 }
+            pixels[i*4+2] = if !on { if red { 28 } else { 9 } } else if red { 73 } else { 240 }
+            pixels[i*4+3] = 255
+        }
+    }
+    move pixels
+}
+
+priv fn suit_pixels(p: Player, pose: Pose) -> Vec<u8> {
+    if p.demo.sky is .Winter { winter_suit(pose) } else { astronaut_pixels(pose) }
+}
+
+// Wave while idle. Jump when the selected example matches.
+priv fn winter_pose(t: f32, cheer: bool) -> Pose {
+    let hop: u64 = if cheer { (9.0*std.f32.abs(std.f32.sin(t*4.0))).to_u64()*2 } else { 0 }
+    Pose { scale: GRID.to_f32(), x: 112.0, y: 130.0-hop.to_f32(), time: t, roll: 0.05*std.f32.sin(t*1.7), wind: if cheer { 0.5 } else { 0.0 }, reach: 0.7+0.3*std.f32.sin(t*5.0) }
+}
+
+priv fn cord(n: f32) -> f32 { 9.0+7.0*std.f32.abs(std.f32.sin(n*1.5708)) }
+
+// One bulb per example. A bulb glows once My code returns that answer.
+priv fn garland(mut c: ui.canvas.Ctx, d: Demo, index: u64, t: f32) {
+    for i in 0..86 {
+        let seed = print_noise(i,3,41)
+        let fall = 13.0+(seed%17).to_f32()
+        let y = (seed/7%176).to_f32()+t*fall
+        while y >= 176.0 { y -= 176.0 }
+        let x = (seed*13%622).to_f32()+5.0*std.f32.sin(t+i.to_f32())
+        // Stay on the plate's pixel grid.
+        let gx = ((std.num.max(0.0,x)/2.0).to_u64()*2).to_f32()
+        let gy = ((y/2.0).to_u64()*2).to_f32()
+        beam(mut c,gx+1.0,gy+1.0,gx+1.1,gy+1.0,2.0,grey(if seed%3 == 0 { 250 } else { 150 }))
+    }
+    let count = d.frames.len()
+    let pitch = 630.0/count.to_f32()
+    let steps: u64 = 42
+    for i in 0..steps {
+        let a = i.to_f32()*15.0
+        beam(mut c,a,cord(a/pitch),a+15.0,cord((a+15.0)/pitch),1.4,grey(120))
+    }
+    for i in 0..count {
+        let x = pitch*(i.to_f32()+0.5)
+        let y = cord(i.to_f32()+0.5)+7.0
+        let f = d.frames[i]
+        let glow = f.observed && f.lit
+        beam(mut c,x,y-6.0,x,y-3.0,4.0,grey(150))
+        beam(mut c,x,y,x,y+4.0,8.0,if glow { accent() } else if f.observed { grey(60) } else { grey(205) })
+        if glow {
+            let r = 9.0+1.5*std.f32.sin(t*5.0+i.to_f32())
+            for k in 0..6 {
+                let q = k.to_f32()*1.0472
+                let u = std.f32.cos(q)
+                let v = std.f32.sin(q)
+                beam(mut c,x+u*r,y+2.0+v*r,x+u*(r+4.0),y+2.0+v*(r+4.0),1.4,accent())
+            }
+        }
+        if i == index { target(mut c,x,y+2.0,15.0) }
+    }
+}
+
+// Crystal versions of the lesson stars, printed one screen pixel per cell.
+priv fn flake_pixels(size: u64, radius: f32, kind: u64, red: bool, strength: f32) -> Vec<u8> {
+    let pixels = Vec.with_capacity<u8>(size*size*4)
+    let mid = (size/2).to_f32()
+    for y in 0..size {
+        for x in 0..size {
+            let u = x.to_f32()-mid
+            let v = y.to_f32()-mid
+            let r = std.f32.sqrt(u*u+v*v)
+            let line = flake(v,u,radius,kind,0.62)
+            let halo = frost(x,y,0.34*bell(r/(radius*0.62)))
+            let white = !red || r < 1.6
+            pixels.push(if white { 255 } else { 245 })
+            pixels.push(if white { 250 } else { 46 })
+            pixels.push(if white { 245 } else { 73 })
+            pixels.push((strength*(if line { 255.0f32 } else if halo { 96.0f32 } else { 0.0f32 })).to_u8())
+        }
+    }
+    move pixels
+}
+
+// Snap a soft trail to on and off cells. Color and length stay the same.
+priv fn frost_trail(kind: Trail, reverse: bool) -> Vec<u8> {
+    let pixels = if reverse { reverse_trail(kind) } else { trail_pixels(kind) }
+    for y in 0..15 {
+        for x in 0..56 {
+            let at = (y*56+x)*4+3
+            pixels[at] = if frost(x,y,pixels[at].to_f32()/190.0) { if kind is .Quiet { 120 } else { 225 } } else { 0 }
+        }
+    }
+    move pixels
+}
+
+priv fn frost_kit(mut kit: PrintKit, mut window: ui.Window) needs { ui.WindowHost } {
+    kit.beacon = window.upload_image(flake_pixels(33,15.0,0,false,1.0),33,33)
+    kit.point = window.upload_image(flake_pixels(21,9.5,2,true,1.0),21,21)
+    kit.pearl = window.upload_image(flake_pixels(21,9.5,2,false,1.0),21,21)
+    kit.faint = window.upload_image(flake_pixels(21,9.5,1,false,0.5),21,21)
+    kit.trail = window.upload_image(frost_trail(.Quiet,false),56,15)
+    kit.tail = window.upload_image(frost_trail(.Body,false),56,15)
+    kit.lit = window.upload_image(frost_trail(.Lit,false),56,15)
+    kit.scatter = window.upload_image(frost_trail(.Scatter,false),56,15)
+    kit.backLit = window.upload_image(frost_trail(.Lit,true),56,15)
+    kit.backDust = window.upload_image(frost_trail(.Scatter,true),56,15)
+}
+
+test "ordered dither ranks every cell once and tracks tone" {
+    let seen = Set.new<u64>()
+    for y in 0..8 { for x in 0..8 { let _ = seen.insert(bayer(x,y)) } }
+    assert seen.len() == 64
+    for level in 0..=8 {
+        let on: u64 = 0
+        for y in 0..8 { for x in 0..8 { if frost(x,y,level.to_f32()/8.0) { on += 1 } } }
+        assert on == level*8
+    }
+}
+
+test "snowflakes repeat every sixty degrees" {
+    for kind in 0..3 {
+        let drawn: u64 = 0
+        for i in 0..400 {
+            let x = (i%20).to_f32()-9.63
+            let y = (i/20).to_f32()-9.41
+            let hit = flake(x,y,9.0,kind,0.7)
+            if hit { drawn += 1 }
+            assert flake(-x,y,9.0,kind,0.7) == hit
+            // Compare tolerant of rounding exactly on an edge.
+            let u = x*0.5-y*0.8660254
+            let v = x*0.8660254+y*0.5
+            assert flake(u,v,9.0,kind,0.7) == hit || flake(u,v,9.0,kind,0.701) != flake(u,v,9.0,kind,0.699) || flake(u,v,9.001,kind,0.7) != flake(u,v,8.999,kind,0.7)
+        }
+        assert drawn > 30 && drawn < 260
+    }
+}
+
+test "winter plates differ by day and stay on the pixel grid" {
+    let last: Vec<u8> = []
+    for day in [1u64,8,12] {
+        let px = winter_pixels(day)
+        assert px.len() == 630*220*4
+        for i in 0..400 {
+            let x = i*7%314*2
+            let y = i*3%109*2
+            let at = (y*630+x)*4
+            assert px[at] == px[at+4] && px[at] == px[at+630*4] && px[at+3] == 255
+        }
+        assert px != last
+        last = move px
+    }
+    let suit = winter_suit(winter_pose(0.0,false))
+    assert suit.len() == 80*80*4 && suit[3] == 0
+}

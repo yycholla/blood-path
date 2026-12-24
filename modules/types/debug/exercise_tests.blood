@@ -1,0 +1,8 @@
+namespace lab
+
+test "Find the off-by-one bug" {
+    assert can_enter(11) == false
+    assert can_enter(12) == true
+    assert can_enter(13) == true
+    assert can_enter(19) == true
+}

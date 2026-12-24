@@ -1,0 +1,28 @@
+title = "Give a value a name"
+difficulty = "beginner"
+estimated_minutes = 7
+type = "exercise"
+
+[knowledge]
+requires = ["#expressions","#integers"]
+teaches = ["#bindings"]
+expands = ["#expressions"]
+utilizes = ["#integers", "#expressions"]
+assesses = []
+
+[content]
+lesson = "lesson.md"
+hint = "hint.md"
+practice = "practice.md"
+solution = "solution.md"
+
+[exercise]
+source = "exercise.blood"
+tests = "exercise_tests.blood"
+starter = "starter.txt"
+inputs = []
+function = "stock"
+techniques = [
+    { kind = "binding", target = "boxes", hint = "Give the value a name with let boxes and use that name in the returned expression." },
+    { kind = "binding", target = "per_box", hint = "Give the value a name with let per_box and use that name in the returned expression." },
+]

@@ -1,0 +1,11 @@
+namespace lab
+
+test "Pass on an invalid interval" {
+    assert window(1)? == 2
+    assert window(59)? == 118
+    assert window(60)? == 120
+    assert (window(0) ?? 999) == 999
+    assert (window(61) ?? 999) == 999
+    assert (window(0) ?? 42) == 42
+    assert (window(61) ?? 42) == 42
+}

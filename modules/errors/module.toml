@@ -1,0 +1,3 @@
+title = "Handling errors"
+description = "Recover from bad data or report it."
+lessons = ["channel", "interval", "review", "forward", "screen"]

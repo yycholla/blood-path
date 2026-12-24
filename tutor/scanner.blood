@@ -1,0 +1,54 @@
+namespace tutor
+
+// The rail forks at a scanner head. The same predicate that updates the
+// lesson result controls which path the current reading takes.
+priv fn scanner_light(x: f32, y: f32) -> f32 {
+    let u = std.f32.abs(x-280.0)
+    let v = std.f32.abs(y-110.0)
+    if u > 48.0 || v < 30.0 || v > 89.0 || u > v+2.0 { return 0.0 }
+    if v < 33.0 { return 0.96 }
+    if u > 44.0 || v > 84.0 { return 0.41 }
+    if v < 45.0 { return 0.16 }
+    let bolt = (u-33.0)*(u-33.0)+(v-48.0)*(v-48.0)
+    if bolt < 15.0 { return if bolt < 4.0 { 0.86 } else { 0.05 } }
+    if u < 24.0 && v > 55.0 && v < 78.0 { return if v.to_u64()%6 < 3 { 0.05 } else { 0.38 } }
+    0.52+0.27*std.f32.cos(x*0.08)-0.003*(y-110.0)
+}
+
+priv fn scan_point(hit: bool, phase: f32) -> ui.canvas.Pt {
+    let x = 57.0+430.0*smooth_unit(phase)
+    let y = 110.0+(if hit { -54.0f32 } else { 54.0f32 })*smooth_unit((x-315.0)/126.0)
+    ui.canvas.Pt.new(x,y)
+}
+
+priv fn scan_rails(mut c: ui.canvas.Ctx, hit: bool, phase: f32) {
+    for side in [-1.0f32,1.0] {
+        let active = (side < 0.0) == hit
+        let light = if active { grey(205) } else { grey(63) }
+        for i in 0..48 {
+            let x = 40.0+i.to_f32()*10.0
+            let y = 110.0+side*54.0*smooth_unit((x-315.0)/126.0)
+            if x > 315.0 || active { beam(mut c,x,y,x+4.0,y,1.3,light) }
+        }
+        beam(mut c,252.0,110.0+side*28.0,308.0,110.0+side*28.0,2.0,accent())
+    }
+    let x = 260.0+40.0*phase
+    beam(mut c,x,84.0,x,136.0,1.0,accent())
+    let p = scan_point(hit,phase)
+    beam(mut c,p.x-5.0,p.y,p.x+5.0,p.y,34.0,grey(12))
+    target(mut c,p.x,p.y,20.0)
+}
+
+priv fn scan_labels(mut v: ui.View<Action>, z: f32, f: Frame, phase: f32) {
+    let p = scan_point(f.lit,phase)
+    let label = ink(mut v,15.0*z,grey(246))
+    v.col("reading",ui.Box { pad: ui.Insets { left: (p.x-4.5*f.label.len().to_f32())*z, top: (p.y-9.0)*z } }) { mut v =>
+        v.text("number",f.label,label)
+    }
+    v.col("paths",ui.Box { pad: ui.Insets { left: 535.0*z, top: 47.0*z }, gap: 90.0*z }) { mut v =>
+        for i in 0..2 {
+            let color = if (i == 0) == f.lit { accent() } else { grey(146) }
+            v.text_box("path$i",if i == 0 { "KEEP" } else { "SKIP" },.Hug,.Hug,ink(mut v,15.0*z,color))
+        }
+    }
+}

@@ -1,0 +1,302 @@
+namespace tutor
+
+// One plate for each module on the home page. They use the course's halftone
+// screen, suit, globe and cargo tiles. Transparent pixels let a card show through.
+priv const ART_W: u64 = 224
+priv const ART_H: u64 = 160
+
+@derive(Copy)
+priv enum Plate { Landing, Fork, Solids, Crates, Satellite, Claw, Cracked, Gears, Station }
+
+// A new module gets the landing plate until it has its own.
+priv fn module_plate(path: str) -> Plate {
+    match std.text.strip_prefix(path,"modules/") ?? path {
+        "basics" => .Fork
+        "types" => .Solids
+        "collections" => .Crates
+        "models" => .Satellite
+        "ownership" => .Claw
+        "errors" => .Cracked
+        "patterns" => .Gears
+        "fieldwork" => .Station
+        _ => .Landing
+    }
+}
+
+@derive(Copy)
+priv struct Ink { priv light: f32 = -1.0, priv red: bool = false }
+
+priv fn lit(light: f32) -> Ink { Ink { light } }
+priv fn hot(light: f32) -> Ink { Ink { light, red: true } }
+
+// Distance to a segment, for struts and arms with round ends.
+priv fn strut(x: f32, y: f32, ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
+    let dx = bx-ax
+    let dy = by-ay
+    let k = std.num.clamp(((x-ax)*dx+(y-ay)*dy)/std.num.max(0.001,dx*dx+dy*dy),0.0,1.0)
+    let u = x-ax-k*dx
+    let v = y-ay-k*dy
+    std.f32.sqrt(u*u+v*v)
+}
+
+// The moon's limb rises at the foot of a plate and fades out to the left.
+priv fn horizon(x: f32, y: f32, top: f32) -> f32 {
+    let light = lunar_surface((x-122.0)/200.0,(y-top-200.0)/200.0)
+    if light <= 0.0 { return -1.0 }
+    std.num.max(0.03,light*1.35)*smooth_unit((x-8.0)/64.0)
+}
+
+priv fn gear(x: f32, y: f32, r: f32, teeth: f32, turn: f32) -> f32 {
+    let d = std.f32.sqrt(x*x+y*y)
+    if d > r+6.0 || d < r*0.24 { return -1.0 }
+    let tooth = std.f32.cos(teeth*std.f32.atan2(y,x)+turn)
+    if d > r-3.0 && tooth < (d-r)*0.09 { return -1.0 }
+    let light = 0.5-0.42*(0.8*x+0.42*y)/r
+    if d < r*0.36 { return 0.95 }
+    if d < r*0.72 && d > r*0.46 { return 0.14+0.1*light }
+    std.num.clamp(light+(if d > r-4.0 { 0.12f32 } else { 0.0 }),0.08,1.0)
+}
+
+priv fn solids(x: f32, y: f32) -> Ink {
+    // Brackets mark the cube as the one under inspection.
+    let u = std.f32.abs(x-118.0)
+    let v = std.f32.abs(y-80.0)
+    if u <= 38.0 && v <= 42.0 && (u > 35.0 || v > 39.0) && u > 25.0 && v > 29.0 { return hot(1.0) }
+    let ball = globe((x-46.0)/29.0,(y-80.0)/29.0,0.75)
+    if ball > 0.0 { return lit(ball) }
+    let dx = x-118.0
+    let dy = y-80.0
+    if std.f32.abs(dx)/25.0+std.f32.abs(dy+14.5)/14.5 <= 1.0 { return lit(0.98) }
+    let slope = std.f32.abs(dx)*0.58
+    if std.f32.abs(dx) <= 25.0 && dy >= -slope && dy <= 29.0-slope { return lit(if dx < 0.0 { 0.52 } else { 0.15 }) }
+    let a = (x-190.0)/23.0
+    let top = (y-55.0)/8.0
+    if a*a+top*top <= 1.0 { return lit(0.95) }
+    if std.f32.abs(a) < 1.0 {
+        let foot = 103.0+8.0*std.f32.sqrt(1.0-a*a)
+        if y > 55.0 && y < foot { return lit(0.08+0.8*bell((a+0.42)*1.7)) }
+    }
+    Ink {}
+}
+
+priv fn satellite(x: f32, y: f32) -> Ink {
+    let dx = x-122.0
+    let dy = y-86.0
+    let u = dx*0.94+dy*0.342
+    let v = dy*0.94-dx*0.342
+    let a = std.f32.abs(u)
+    if a < 17.0 && v > -22.0 && v < 22.0 {
+        if a > 15.0 || v < -20.0 || v > 20.0 { return lit(0.95) }
+        if std.f32.abs(v-9.0) < 5.0 && a < 9.0 { return hot(1.0) }
+        return lit(0.58-0.02*u+0.12*std.f32.cos(v*0.9))
+    }
+    if a >= 17.0 && a < 26.0 && std.f32.abs(v) < 2.5 { return lit(0.8) }
+    if a >= 26.0 && a < 88.0 && std.f32.abs(v) < 19.0 {
+        let cell = std.f32.rem_euclid(a-26.0,15.5)
+        if cell < 1.6 || std.f32.abs(v) < 1.0 || std.f32.abs(v) > 17.4 || a > 86.4 { return lit(0.95) }
+        return lit(0.17+0.32*bell((cell-5.0+v*0.3)/3.6))
+    }
+    // The dish opens away from the body, with its feed at the focus.
+    if strut(u,v,0.0,-53.0,0.0,-53.0) < 4.0 { return hot(1.0) }
+    let bowl = -26.0-u*u/42.0
+    if a < 25.0 && v < bowl && v > bowl-5.0 { return lit(0.92-0.013*(u+25.0)) }
+    if strut(u,v,0.0,-27.0,0.0,-51.0) < 1.2 { return lit(0.9) }
+    Ink {}
+}
+
+priv fn claw(x: f32, y: f32) -> Ink {
+    let u = std.f32.abs(x-122.0)
+    let shade = 0.72-(x-122.0)*0.006
+    if strut(u,y,37.0,95.0,31.0,103.0) < 4.5 { return hot(1.0) }
+    let box = cargo_light(.Crate,6,(x-122.0)/0.66,(y-105.0)/0.66)
+    if box >= 0.0 { return lit(box) }
+    let hub = strut(u,y,0.0,33.0,0.0,33.0)
+    if hub < 13.0 { return lit(if hub < 4.0 { 0.06 } else if hub < 6.0 { 0.98 } else { shade }) }
+    let arm = std.num.min(strut(u,y,6.0,36.0,43.0,59.0),strut(u,y,43.0,59.0,38.0,94.0))
+    if strut(u,y,43.0,59.0,43.0,59.0) < 7.0 { return lit(if strut(u,y,43.0,59.0,43.0,59.0) < 2.5 { 0.05 } else { 0.95 }) }
+    if arm < 5.0 { return lit(shade*(1.15-arm*0.13)) }
+    if u < 7.0 && y < 24.0 { return lit(if y.to_u64()%7 < 2 { 0.1 } else { shade-0.04*(u-3.0) }) }
+    Ink {}
+}
+
+priv fn cracked(x: f32, y: f32) -> Ink {
+    let saw = std.f32.rem_euclid(y+5.0,26.0)
+    let bend = (if saw < 13.0 { saw } else { 26.0-saw })*1.3-8.0
+    let seam = x-120.0-bend
+    let side: f32 = if seam < 0.0 { -1.0 } else { 1.0 }
+    let u = (x-120.0-side*6.0)/57.0
+    let v = (y-80.0-side*3.0)/57.0
+    if std.f32.abs(seam) < 6.0 {
+        if std.f32.abs(seam) < 1.6 && std.f32.abs(y-80.0) < 54.0 { return hot(1.0) }
+        return Ink {}
+    }
+    let light = lunar_surface(u,v)
+    if u*u+v*v <= 1.0 { return lit(light*1.05+(if side > 0.0 { 0.17f32 } else { 0.06 })) }
+    for i in 0..5 {
+        let cx: f32 = [184.0f32,197.0,190.0,205.0,179.0][i]
+        let cy: f32 = [36.0f32,52.0,24.0,38.0,17.0][i]
+        let r: f32 = [6.0f32,4.5,3.5,2.5,2.0][i]
+        if std.f32.abs(x-cx)+std.f32.abs(y-cy) < r { return lit(0.9-0.06*(x-cx+y-cy)) }
+    }
+    Ink {}
+}
+
+priv fn station(x: f32, y: f32) -> Ink {
+    let mast = strut(x,y,194.0,50.0,194.0,120.0)
+    if strut(x,y,194.0,45.0,194.0,45.0) < 4.0 { return hot(1.0) }
+    if y > 66.0 && y < 72.0 && std.f32.abs(x-194.0) < 14.0-(y-66.0)*2.0 { return lit(0.95) }
+    if mast < 1.4 { return lit(0.85) }
+    // Lights in the windows of two domes, joined by a tunnel.
+    if std.f32.abs(y-111.0) < 4.0 && y < 118.0 {
+        let u = std.f32.rem_euclid(x-68.0,15.0)
+        if x > 72.0 && x < 124.0 && u > 5.0 && u < 12.0 { return hot(1.0) }
+    }
+    for i in 0..2 {
+        let cx: f32 = [98.0f32,160.0][i]
+        let r: f32 = [42.0f32,22.0][i]
+        let u = (x-cx)/r
+        let v = (y-121.0)/r
+        if v > 0.0 || u*u+v*v > 1.0 { continue }
+        let z = std.f32.sqrt(1.0-u*u-v*v)
+        if std.f32.abs(v+0.42) < 0.028 || std.f32.abs(std.f32.abs(u)-0.5*std.f32.sqrt(1.0-v*v)) < 0.028 { return lit(0.04) }
+        return lit(0.1+0.95*std.num.max(0.0,sun(u,v,z)))
+    }
+    if x > 130.0 && x < 146.0 && y > 109.0 && y < 121.0 { return lit(if x.to_u64()%5 < 2 { 0.1 } else { 0.65 }) }
+    lit(horizon(x,y,114.0))
+}
+
+priv fn plate_ink(kind: Plate, x: f32, y: f32) -> Ink {
+    match kind {
+        .Landing => {
+            if x >= 171.0 && x < 200.0 && y > 48.0 && y < 66.0+2.0*std.f32.sin(x*0.3) && y > 48.0+2.0*std.f32.sin(x*0.3) { return hot(1.0) }
+            if std.f32.abs(x-170.0) < 1.2 && y > 46.0 && y < 122.0 { return lit(0.95) }
+            // Prints lead back out of the frame.
+            for i in 0..4 {
+                let cx = 96.0-19.0*i.to_f32()
+                let u = (x-cx)/6.0
+                let v = (y-122.0-3.0*i.to_f32()-(if i%2 == 0 { 0.0f32 } else { 5.0f32 }))/2.2
+                if u*u+v*v < 1.0 { return lit(0.02) }
+            }
+            lit(horizon(x,y,112.0))
+        }
+        .Fork => {
+            let ball = globe((x-34.0)/14.0,(y-80.0)/14.0,0.7)
+            if ball > 0.0 { return lit(ball) }
+            let head = scanner_light(280.0+(x-108.0)/0.78,110.0+(y-80.0)/0.78)
+            if head > 0.0 { return lit(head) }
+            if std.f32.abs(std.f32.abs(y-80.0)-21.0) < 1.2 && std.f32.abs(x-108.0) < 22.0 { return hot(1.0) }
+            let bend = 40.0*smooth_unit((x-122.0)/64.0)
+            if x > 54.0 && x.to_u64()%8 < 4 {
+                if std.f32.abs(y-80.0+bend) < 1.4 { return if x > 122.0 { hot(1.0) } else { lit(0.95) } }
+                if std.f32.abs(y-80.0-bend) < 1.4 { return lit(0.5) }
+            }
+            let end = strut(x,y,207.0,40.0,207.0,40.0)
+            if end < 9.0 && end > 6.0 { return hot(1.0) }
+            Ink {}
+        }
+        .Solids => solids(x,y)
+        .Crates => {
+            for i in 0..5 {
+                let u = (x-[50.0f32,118.0,186.0,84.0,152.0][i])/0.72
+                let v = (y-[114.0f32,114.0,114.0,42.0,42.0][i])/0.72
+                let tone = cargo_light(.Stock,[6u64,3,6,1,0][i],u,v)
+                if tone >= 0.0 { return Ink { light: tone, red: i == 3 && std.f32.abs(u) < 34.0 && std.f32.abs(v) < 32.0 } }
+            }
+            Ink {}
+        }
+        .Satellite => satellite(x,y)
+        .Claw => claw(x,y)
+        .Cracked => cracked(x,y)
+        .Gears => {
+            let small = gear(x-172.0,y-51.0,27.0,10.0,1.6)
+            if small >= 0.0 { return Ink { light: small, red: true } }
+            lit(gear(x-101.0,y-91.0,48.0,18.0,0.4))
+        }
+        .Station => station(x,y)
+    }
+}
+
+priv fn plate_pixels(kind: Plate) -> Vec<u8> {
+    let pixels = Vec.filled<u8>(ART_W*ART_H*4,0)
+    let seed: u64 = 311+97*plate_seed(kind)
+    for y in 0..ART_H {
+        for x in 0..ART_W {
+            seed = (seed*48271)%2147483647
+            let point = plate_ink(kind,x.to_f32(),y.to_f32())
+            let at = (y*ART_W+x)*4
+            if point.light < 0.0 {
+                if seed%563 != 0 || x < 40 { continue }
+                for k in 0..3 { pixels[at+k] = 170 }
+                pixels[at+3] = 255
+                continue
+            }
+            let tone = halftone(x,y,point.light)
+            pixels[at] = tone
+            pixels[at+1] = if point.red { tone/5 } else { tone }
+            pixels[at+2] = if point.red { tone/3 } else { tone }
+            pixels[at+3] = 255
+        }
+    }
+    if kind is .Landing {
+        let suit = astronaut_pixels(Pose { x: 122.0, y: 84.0, roll: 0.05, time: 0.9, reach: 0.8 })
+        for i in 0..6400 {
+            if suit[i*4+3] == 0 { continue }
+            let at = ((44+i/80)*ART_W+82+i%80)*4
+            for k in 0..4 { pixels[at+k] = suit[i*4+k] }
+        }
+    }
+    move pixels
+}
+
+priv fn plate_seed(kind: Plate) -> u64 {
+    match kind { .Landing => 0, .Fork => 1, .Solids => 2, .Crates => 3, .Satellite => 4, .Claw => 5, .Cracked => 6, .Gears => 7, .Station => 8 }
+}
+
+// The workshop from day 12, cut to a strip. Its left edge dissolves cell by cell.
+priv const STRIP_H: u64 = 152
+priv const STRIP_TOP: u64 = 50
+priv fn workshop_pixels() -> Vec<u8> {
+    let scene = winter_pixels(12)
+    let suit = winter_suit(winter_pose(0.4,false))
+    let pixels = Vec.filled<u8>(630*STRIP_H*4,0)
+    for y in 0..STRIP_H {
+        for x in 0..630 {
+            if !frost(x/GRID,y/GRID,x.to_f32()/96.0) { continue }
+            let from = ((y+STRIP_TOP)*630+x)*4
+            let at = (y*630+x)*4
+            for k in 0..4 { pixels[at+k] = scene[from+k] }
+        }
+    }
+    // The figure stands at 2 points per sample, as in the workspace.
+    for i in 0..6400 {
+        if suit[i*4+3] == 0 { continue }
+        for n in 0..4 {
+            let x = 152+(i%80)*2+n%2
+            let y = 52+(i/80)*2+n/2
+            if y < STRIP_TOP || y >= STRIP_TOP+STRIP_H { continue }
+            for k in 0..4 { pixels[((y-STRIP_TOP)*630+x)*4+k] = suit[i*4+k] }
+        }
+    }
+    move pixels
+}
+
+test "every module plate is distinct, mostly open and carries one red mark" {
+    let seen: Vec<Vec<u8>> = []
+    for name in ["start","basics","types","collections","models","ownership","errors","patterns","fieldwork"] {
+        let art = plate_pixels(module_plate("modules/$name"))
+        assert art.len() == ART_W*ART_H*4
+        let red: u64 = 0
+        let solid: u64 = 0
+        for i in 0..ART_W*ART_H {
+            if art[i*4+3] > 0 { solid += 1 }
+            if art[i*4] > 100 && art[i*4+1] < 60 { red += 1 }
+        }
+        assert red > 20 && red < 5000
+        assert solid > 3000 && solid < 30000
+        for other in seen { assert other != art }
+        seen.push(move art)
+    }
+    assert plate_seed(module_plate("modules/unknown")) == 0
+    let strip = workshop_pixels()
+    assert strip.len() == 630*STRIP_H*4 && strip[3] == 0 && strip[629*4+3] == 255
+}

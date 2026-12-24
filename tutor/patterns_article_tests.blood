@@ -1,0 +1,38 @@
+namespace tutor
+
+test "pattern articles compare prices, adapt a scale and trace fan memory" {
+    provide { std.sys.Host } {
+        let root = std.sys.Env.var("BLOODPATH_COURSE") ?? ".."
+        let strategy = article_snippets(root,"patterns/strategy",3)
+        let adapter = article_snippets(root,"patterns/adapter",4)
+        let state = article_snippets(root,"patterns/state",4)
+        for name in ["review","protocol","transfer","survey"] {
+            let _ = article_snippets(root,"patterns/$name",0)
+        }
+        let prices = strategy[2].split("\n")
+        assert prices.len() == 3
+        let source: Vec<str> = [
+            "namespace article",
+            strategy[1].clone(),
+            adapter[0].clone(),
+            adapter[1].clone(),
+            adapter[2].clone(),
+            "priv fn label() -> str {\n${adapter[3]}\n}",
+            state[0].clone(),
+            state[1].clone(),
+            state[2].clone(),
+            "priv fn cycle() -> Fan {\n${state[3]}\n}",
+            "test \"pattern predictions\" {",
+            strategy[0].clone(),
+            "assert courier == 12 && van == 10",
+            "assert ${prices[0]} == courier && ${prices[1]} == van && ${prices[2]} == van",
+            "assert label() == \"2050 g\"",
+            "assert weigh(Scale { kilos: 0, grams: 50 }).grams == 50",
+            "assert !hot(22) && hot(25)",
+            "assert cool(.Stopped, 22) == .Stopped && cool(.Running, 22) == .Running",
+            "assert cool(.Stopped, 26) == .Running && cycle() == .Stopped",
+            "}",
+        ]
+        run_article(std.text.join(source,"\n"))?
+    }
+}

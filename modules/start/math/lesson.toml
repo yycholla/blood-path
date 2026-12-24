@@ -1,0 +1,29 @@
+title = "Calculate a supply order"
+difficulty = "beginner"
+estimated_minutes = 10
+type = "exercise"
+
+[knowledge]
+requires = ["#values"]
+teaches = ["#expressions","#integers"]
+expands = ["#values"]
+utilizes = ["#values"]
+assesses = []
+
+[content]
+lesson = "lesson.md"
+hint = "hint.md"
+practice = "practice.md"
+solution = "solution.md"
+
+[exercise]
+source = "exercise.blood"
+tests = "exercise_tests.blood"
+starter = "starter.txt"
+inputs = []
+function = "total"
+techniques = [
+    { kind = "result_number", target = "4", hint = "Build the returned expression from all three counts in the story. Keep 4 visible in your calculation." },
+    { kind = "result_number", target = "3", hint = "Build the returned expression from all three counts in the story. Keep 3 visible in your calculation." },
+    { kind = "result_number", target = "2", hint = "Build the returned expression from all three counts in the story. Keep 2 visible in your calculation." },
+]

@@ -1,0 +1,27 @@
+title = "Reuse a calculation"
+difficulty = "beginner"
+estimated_minutes = 7
+type = "exercise"
+
+[knowledge]
+requires = ["#functions","#expressions","#tests"]
+teaches = ["#calls"]
+expands = ["#functions"]
+utilizes = ["#integers", "#functions", "#expressions"]
+assesses = []
+
+[content]
+lesson = "lesson.md"
+hint = "hint.md"
+practice = "practice.md"
+solution = "solution.md"
+
+[exercise]
+source = "exercise.blood"
+tests = "exercise_tests.blood"
+starter = "starter.txt"
+inputs = []
+function = "round_trip"
+techniques = [
+    { kind = "result_call", target = "seconds", hint = "Use the result of seconds in the answer you return. Call the supplied helper instead of repeating its calculation." },
+]

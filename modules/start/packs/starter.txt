@@ -1,0 +1,6 @@
+namespace lab
+
+pub fn packs() -> u64 {
+    // Your code here
+    0
+}

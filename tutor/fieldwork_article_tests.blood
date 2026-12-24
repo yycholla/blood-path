@@ -1,0 +1,14 @@
+namespace tutor
+
+test "fieldwork separates filesystem scopes, lines and aggregate updates" {
+    provide { std.sys.Host } {
+        let root = std.sys.Env.var("BLOODPATH_COURSE") ?? ".."
+        let files = article_snippets(root,"fieldwork/station",3)
+        let lines = article_snippets(root,"fieldwork/lines",3)
+        let totals = article_snippets(root,"fieldwork/aggregate",2)
+        let _ = article_snippets(root,"fieldwork/sandbox",0)
+        let _ = article_snippets(root,"fieldwork/report",0)
+        let source = "namespace article\n${files[0]}\n${files[1]}\n${files[2]}\n${lines[1]}\n${lines[2]}\n${totals[0]}\n${totals[1]}\ntest \"night watch\" {\n${lines[0]}\nassert rows(log) == 3\nassert is_gap(\"   \") && !is_gap(\"wind rose\") && !is_gap(\"rain\")\nassert workload([9,0,4]).jobs == 3\nassert workload([9,0,4]).minutes == 13\nassert workload([]).jobs == 0\n}\n"
+        run_article(source)?
+    }
+}

@@ -1,0 +1,8 @@
+namespace lab
+
+test "Describe a missing reading" {
+    assert status(.None) == "missing"
+    assert status(.Some(0)) == "reading 0"
+    assert status(.Some(-4)) == "reading -4"
+    assert status(.Some(12)) == "reading 12"
+}

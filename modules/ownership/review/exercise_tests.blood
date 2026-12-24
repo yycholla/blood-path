@@ -1,0 +1,11 @@
+namespace lab
+
+test "Build a maintenance note" {
+    assert note("Bay", "Fix") == "Fix at Bay"
+    assert note("Hill", "Check") == "Check at Hill"
+    let site = "North Bay"
+    let job = "Fix pump"
+    assert note(site, move job) == "Fix pump at North Bay"
+    assert note(site, "Check") == "Check at North Bay"
+    assert site == "North Bay"
+}

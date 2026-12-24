@@ -1,0 +1,65 @@
+namespace tutor
+
+@derive(std.Json)
+priv struct Evidence { priv lesson: str, priv passed: bool, priv learned: Vec<str> }
+@derive(std.Json)
+priv struct Progress { priv version: u64, priv results: Vec<Evidence> }
+
+priv fn load_progress(root: str) -> Progress needs { std.sys.Fs } fails { Invalid } {
+    let path = "$root/.progress/progress.json"
+    if !(std.sys.Fs.exists(path) ?? true) { return Progress { version: 1, results: [] } }
+    let state = std.json.decode<Progress>(read(path)) catch {
+        std.json.Bad { .. } => fail Invalid { message: "Cannot read $path. Repair or restore the file before continuing." }
+    }
+    if state.version != 1 { fail Invalid { message: "Unsupported progress version in $path" } }
+    state
+}
+
+priv fn passed(state: Progress, id: str) -> bool {
+    for row in state.results {
+        if row.lesson == id { return row.passed }
+    }
+    false
+}
+
+priv fn record(root: str, mut state: Progress, id: str, taught: Vec<str>, ok: bool) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let next = state.clone()
+    let found = false
+    for row in mut next.results {
+        if row.lesson == id {
+            row.passed = ok
+            if ok { row.learned = taught.clone() }
+            found = true
+        }
+    }
+    if !found {
+        next.results.push(Evidence { lesson: id.clone(), passed: ok, learned: if ok { taught.clone() } else { [] } })
+    }
+    std.sys.Fs.make_dir_all("$root/.progress")?
+    std.sys.write_text("$root/.progress/progress.json", std.json.encode(next))?
+    state = move next
+}
+
+test "persist results by lesson path and retain knowledge after a failed retry" {
+    provide { std.sys.MemFs } {
+        let state = load_progress(".")?
+        let id = "modules/one/start"
+        record(".", mut state, id, ["#a"], true)?
+        let again = load_progress(".")?
+        assert passed(again, id)
+        record(".", mut again, id, ["#b"], false)?
+        let final_state = load_progress(".")?
+        assert !passed(final_state, id)
+        assert final_state.results.len() == 1
+        assert final_state.results[0].learned == ["#a"]
+    }
+}
+
+test "damaged progress fails closed" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all(".progress")?
+        std.sys.write_text(".progress/progress.json", "{")?
+        assert (try load_progress(".")).is_err()
+        assert read(".progress/progress.json") == "{"
+    }
+}

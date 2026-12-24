@@ -1,0 +1,7 @@
+namespace lab
+
+test "Reuse a calculation" {
+    assert round_trip(0) == 0
+    assert round_trip(3) == 360
+    assert round_trip(7) == 840
+}

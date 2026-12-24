@@ -1,0 +1,4 @@
+# Puzzle text and inputs belong to Advent of Code. Keep them private.
+.cache/
+.progress/
+modules/

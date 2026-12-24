@@ -1,0 +1,6 @@
+namespace lab
+
+pub fn delay(text: str) -> u64 {
+    // Your code here
+    std.num.parse_u64(text.trim()) ?? 0
+}

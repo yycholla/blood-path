@@ -1,0 +1,8 @@
+namespace lab
+
+test "Plan a shift" {
+    assert shift(0, 8) == 8
+    assert shift(2, 5) == 125
+    assert shift(2, 0) == 120
+    assert shift(3, 0) == 180
+}

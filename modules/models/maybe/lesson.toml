@@ -1,0 +1,27 @@
+title = "Describe a missing reading"
+difficulty = "beginner"
+estimated_minutes = 10
+type = "practice"
+
+[knowledge]
+requires = ["#options","#pattern-matching","#interpolation","#signed"]
+teaches = []
+expands = ["#options","#pattern-matching","#interpolation","#signed"]
+utilizes = ["#pattern-matching", "#options", "#signed", "#interpolation", "#strings"]
+assesses = ["#pattern-matching", "#options"]
+
+[content]
+lesson = "lesson.md"
+hint = "hint.md"
+practice = "practice.md"
+solution = "solution.md"
+
+[exercise]
+source = "exercise.blood"
+tests = "exercise_tests.blood"
+starter = "starter.txt"
+inputs = []
+function = "status"
+techniques = [
+    { kind = "match", hint = "Use match to handle the different variants explicitly." },
+]

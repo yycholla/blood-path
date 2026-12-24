@@ -1,0 +1,28 @@
+title = "Plan a shift"
+difficulty = "beginner"
+estimated_minutes = 10
+type = "practice"
+
+[knowledge]
+requires = ["#bindings","#functions","#calls","#expressions","#integers","#tests"]
+teaches = []
+expands = ["#bindings","#functions","#calls","#expressions","#integers","#tests"]
+utilizes = ["#integers", "#expressions", "#calls", "#bindings", "#functions"]
+assesses = ["#functions", "#bindings", "#calls"]
+
+[content]
+lesson = "lesson.md"
+hint = "hint.md"
+practice = "practice.md"
+solution = "solution.md"
+
+[exercise]
+source = "exercise.blood"
+tests = "exercise_tests.blood"
+starter = "starter.txt"
+inputs = []
+function = "shift"
+techniques = [
+    { kind = "binding", target = "base", hint = "Give the value a name with let base and use that name in the returned expression." },
+    { kind = "result_call", target = "minutes", hint = "Use the result of minutes in the answer you return. Call the supplied helper instead of repeating its calculation." },
+]

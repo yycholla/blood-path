@@ -1,0 +1,23 @@
+title = "Read a multiline log"
+difficulty = "intermediate"
+estimated_minutes = 7
+type = "exercise"
+
+[knowledge]
+requires = ["#loops","#counters","#strings","#comparisons"]
+teaches = ["#line-processing"]
+expands = ["#loops"]
+utilizes = ["#loops", "#counters", "#updates", "#strings", "#conditions", "#comparisons", "#calls"]
+assesses = []
+
+[content]
+lesson = "lesson.md"
+hint = "hint.md"
+practice = "practice.md"
+solution = "solution.md"
+
+[exercise]
+source = "exercise.blood"
+tests = "exercise_tests.blood"
+starter = "starter.txt"
+inputs = []

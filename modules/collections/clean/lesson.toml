@@ -1,0 +1,27 @@
+title = "Keep the signal"
+difficulty = "beginner"
+estimated_minutes = 5
+type = "exercise"
+
+[knowledge]
+requires = ["#loops", "#slices", "#conditions"]
+teaches = ["#vectors"]
+expands = ["#loops", "#slices"]
+utilizes = ["#loops", "#conditions", "#comparisons", "#signed", "#slices"]
+assesses = []
+
+[content]
+lesson = "lesson.md"
+hint = "hint.md"
+solution = "solution.md"
+practice = "practice.md"
+
+[exercise]
+source = "exercise.blood"
+tests = "exercise_tests.blood"
+starter = "starter.txt"
+inputs = []
+function = "clean"
+techniques = [
+    { kind = "loop_call", target = "push", hint = "Build the new vector as the loop visits each reading. Call push inside the loop for a reading you keep." },
+]

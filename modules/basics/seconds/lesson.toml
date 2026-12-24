@@ -1,0 +1,23 @@
+title = "First transmission"
+difficulty = "beginner"
+estimated_minutes = 10
+type = "exercise"
+
+[knowledge]
+requires = ["#bindings", "#expressions", "#integers"]
+teaches = ["#functions"]
+expands = ["#expressions"]
+utilizes = ["#expressions", "#integers"]
+assesses = []
+
+[content]
+lesson = "lesson.md"
+hint = "hint.md"
+solution = "solution.md"
+practice = "practice.md"
+
+[exercise]
+source = "exercise.blood"
+tests = "exercise_tests.blood"
+starter = "starter.txt"
+inputs = []

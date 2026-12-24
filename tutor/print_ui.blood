@@ -1,0 +1,363 @@
+namespace tutor
+
+priv fn grey(n: u8) -> ui.Color { ui.Color.srgb(n,n,n,1.0) }
+priv fn accent() -> ui.Color { ui.Color.srgb(245,46,73,1.0) }
+
+// Native equivalents of the site's stamp, stippled wire and point of light.
+// The masks belong to one window. The views never allocate a texture per frame.
+priv struct PrintKit {
+    priv underline: ui.ImageId = ui.ImageId.none()
+    priv underlineBack: ui.ImageId = ui.ImageId.none()
+    priv upright: ui.ImageId = ui.ImageId.none()
+    priv uprightBack: ui.ImageId = ui.ImageId.none()
+    priv logo: ui.ImageId = ui.ImageId.none()
+    priv gap: ui.ImageId = ui.ImageId.none()
+    priv assessment: ui.ImageId = ui.ImageId.none()
+    priv beacon: ui.ImageId = ui.ImageId.none()
+    priv trail: ui.ImageId = ui.ImageId.none()
+    priv tail: ui.ImageId = ui.ImageId.none()
+    priv lit: ui.ImageId = ui.ImageId.none()
+    priv backLit: ui.ImageId = ui.ImageId.none()
+    priv backDust: ui.ImageId = ui.ImageId.none()
+    priv scatter: ui.ImageId = ui.ImageId.none()
+    priv stamp: ui.ImageId = ui.ImageId.none()
+    priv bright: ui.ImageId = ui.ImageId.none()
+    priv wire: ui.ImageId = ui.ImageId.none()
+    priv live: ui.ImageId = ui.ImageId.none()
+    priv pearl: ui.ImageId = ui.ImageId.none()
+    priv faint: ui.ImageId = ui.ImageId.none()
+    priv point: ui.ImageId = ui.ImageId.none()
+    priv next: ui.ImageId = ui.ImageId.none()
+    priv nextBright: ui.ImageId = ui.ImageId.none()
+}
+
+priv fn print_noise(x: u64, y: u64, seed: u64) -> u64 {
+    let n = (x*1723+y*7919+seed*127)%65521
+    (n*n*193+31*n)%65521
+}
+
+// Two scales of edge variation, with a solid center behind the glyphs.
+priv fn stamp_pixels(seed: u64, bright: bool) -> Vec<u8> {
+    let pixels = Vec.with_capacity<u8>(108*28*4)
+    for y in 0..28 {
+        for x in 0..108 {
+            let grain = print_noise(x,y,seed)
+            let edge = std.num.min(y,27-y)
+            let side = std.num.min(x,107-x)
+            let cut = (print_noise(x/9,y/14,seed)%4+print_noise(x/3,y/14,seed+3)%2)/2
+            let worn = edge < cut || side < print_noise(x/54,y/3,seed)%2
+            let density: u8 = if worn { 0 } else if edge <= 1 && grain%13 == 0 { 135 } else { 255 }
+            pixels.push(if bright { 255 } else { (223+grain%15).to_u8() })
+            pixels.push(if bright { 48 } else { (12+grain%12).to_u8() })
+            pixels.push(if bright { 74 } else { (48+grain%14).to_u8() })
+            pixels.push(density)
+        }
+    }
+    move pixels
+}
+
+// A continuous ink stroke with stepped edges and a slightly raised middle.
+priv fn underline_pixels() -> Vec<u8> {
+    let pixels = Vec.with_capacity<u8>(72*5*4)
+    for y in 0..5 {
+        for x in 0..72 {
+            let grain = print_noise(x,y,11)
+            let top: u64 = if x >= 29 && x < 43 { 0 } else if x >= 6 && x < 13 { 2 } else { 1 }
+            let bottom: u64 = if x >= 8 && x < 23 { 4 } else if x >= 33 && x < 46 { 2 } else { 3 }
+            pixels.push((214+grain%15).to_u8())
+            pixels.push(10)
+            pixels.push(48)
+            pixels.push(if y < top || y > bottom { 0 } else if (y == top || y == bottom) && grain%8 == 0 { 170 } else { 255 })
+        }
+    }
+    move pixels
+}
+
+// The same stroke for resize bars: stood upright, or turned half way round so
+// that neighboring tiles differ. Either end still meets the next tile.
+priv fn stroke_pixels(upright: bool, turned: bool) -> Vec<u8> {
+    let src = underline_pixels()
+    let w: u64 = if upright { 5 } else { 72 }
+    let h: u64 = if upright { 72 } else { 5 }
+    let pixels = Vec.with_capacity<u8>(72*5*4)
+    for y in 0..h {
+        for x in 0..w {
+            let at = if upright { x*72+y } else { y*72+x }
+            let from = if turned { 72*5-1-at } else { at }
+            for k in 0..4 { pixels.push(src[from*4+k]) }
+        }
+    }
+    move pixels
+}
+
+priv fn wire_pixels(active: bool) -> Vec<u8> {
+    let pixels = Vec.with_capacity<u8>(36*7*4)
+    for y in 0..7 {
+        for x in 0..36 {
+            let noise = print_noise(x,y,7)
+            let dy = std.f32.abs(y.to_f32()-3.0)
+            let screen: f32 = if (x+y)%2 == 0 { 1.0 } else { 0.33 }
+            let light = (0.68+(noise%32).to_f32()*0.01)*screen/(1.0+dy*dy*1.7)
+            pixels.push(if active { 255 } else { 207 })
+            pixels.push(if active { 30 } else { 202 })
+            pixels.push(if active { 65 } else { 194 })
+            pixels.push((light*(if active { 255.0 } else { 178.0 })).to_u8())
+        }
+    }
+    move pixels
+}
+
+priv fn point_pixels(red: bool, intensity: f32) -> Vec<u8> {
+    let pixels = Vec.with_capacity<u8>(21*21*4)
+    for y in 0..21 {
+        for x in 0..21 {
+            let u = std.f32.abs(x.to_f32()-10.0)
+            let v = std.f32.abs(y.to_f32()-10.0)
+            let r = u*u+v*v
+            let core = 1.0/(1.0+r*0.42)
+            let ray = 1.0/(1.0+u*v*3.0+r*0.045)
+            let falloff = std.num.max(0.0,1.0-r/100.0)
+            let light = (core*1.1+ray*0.8)*falloff*falloff
+            pixels.push(255)
+            pixels.push(if red { (24.0+226.0*core).to_u8() } else { 248 })
+            pixels.push(if red { (58.0+192.0*core).to_u8() } else { 238 })
+            pixels.push((intensity*std.num.min(1.0,light)).to_u8())
+        }
+    }
+    move pixels
+}
+
+priv fn print_kit(mut window: ui.Window) -> PrintKit needs { ui.WindowHost } {
+    PrintKit {
+        gap: window.upload_image(gap_pixels(),56,15)
+        assessment: window.upload_image(assessment_pixels(),21,21)
+        underline: window.upload_image(underline_pixels(),72,5)
+        underlineBack: window.upload_image(stroke_pixels(false,true),72,5)
+        upright: window.upload_image(stroke_pixels(true,false),5,72)
+        uprightBack: window.upload_image(stroke_pixels(true,true),5,72)
+        beacon: window.upload_image(beacon_pixels(),33,33)
+        trail: window.upload_image(trail_pixels(.Quiet),56,15)
+        tail: window.upload_image(trail_pixels(.Body),56,15)
+        lit: window.upload_image(trail_pixels(.Lit),56,15)
+        backLit: window.upload_image(reverse_trail(.Lit),56,15)
+        backDust: window.upload_image(reverse_trail(.Scatter),56,15)
+        scatter: window.upload_image(trail_pixels(.Scatter),56,15)
+        stamp: window.upload_image(stamp_pixels(7,false),108,28)
+        bright: window.upload_image(stamp_pixels(29,true),108,28)
+        wire: window.upload_image(wire_pixels(false),36,7)
+        live: window.upload_image(wire_pixels(true),36,7)
+        pearl: window.upload_image(point_pixels(false,255.0),21,21)
+        faint: window.upload_image(point_pixels(false,124.0),21,21)
+        point: window.upload_image(point_pixels(true,255.0),21,21)
+        next: window.upload_image(next_pixels(false),NEXT_W,NEXT_H)
+        nextBright: window.upload_image(next_pixels(true),NEXT_W,NEXT_H)
+    }
+}
+
+priv fn print_stamp<Msg>(mut v: ui.View<Msg>, kit: PrintKit, key: str, label: str, pad: f32) {
+    let font = ui.Font.sized(12.0,ui.FACE_USER)
+    let text = std.text.ascii_upper_str(label)
+    let width = v.measure_text(text,font)+2.0*pad
+    let size = ui.Size { w: width, h: 28.0 }
+    v.stack(key,ui.Box { w: .Fixed(width), h: .Fixed(size.h) }) { mut v =>
+        let id = if v.hover_within(v.last_id()) { kit.bright } else { kit.stamp }
+        if id.is_none() {
+            v.rect("fill",ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(accent()) }) })
+        } else { v.image("ink",size,id) }
+        v.row("label",ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            v.text("text",text,v.style(ui.Style { font, color: .Some(grey(5)) }))
+        }
+    }
+}
+
+priv fn print_wire<Msg>(mut v: ui.View<Msg>, kit: PrintKit, key: str, width: f32, active: bool) {
+    if width <= 0.0 { return }
+    let id = if active { kit.live } else { kit.wire }
+    if id.is_none() {
+        v.rect(key,ui.Box { w: .Fixed(width), h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(if active { accent() } else { grey(70) }) }) })
+    } else if width <= 48.0 {
+        v.image(key,ui.Size { w: width, h: 7.0 },id)
+    } else {
+        // Tiling keeps the dot pitch stable on long skill and progress lines.
+        let count = (width/36.0+0.5).to_u64()
+        v.row(key,ui.Box { w: .Fixed(width), h: .Fixed(7.0) }) { mut v =>
+            for i in 0..count {
+                v.image("tile$i",ui.Size { w: width/count.to_f32(), h: 7.0 },id)
+            }
+        }
+    }
+}
+
+priv fn print_point<Msg>(mut v: ui.View<Msg>, kit: PrintKit, key: str) {
+    if kit.point.is_none() { v.rect(key,ui.Box { w: .Fixed(21.0), h: .Fixed(21.0) }) }
+    else { v.image(key,ui.Size { w: 21.0, h: 21.0 },kit.point) }
+}
+
+priv fn print_progress<Msg>(mut v: ui.View<Msg>, kit: PrintKit, key: str, width: f32, fraction: f32) {
+    let shown = v.spring("progress-comet",fraction,ui.motion.GLIDE)
+    print_meter(mut v,kit,key,width,shown,.Progress)
+}
+
+@derive(Copy)
+priv enum Meter { Progress, Reference, Observed }
+
+// Include half a star at each end so zero and full scale remain visible.
+priv fn meter_position(width: f32, fraction: f32) -> f32 {
+    std.num.max(0.0,width-33.0)*std.num.clamp(fraction,0.0,1.0)
+}
+
+priv fn print_meter<Msg>(mut v: ui.View<Msg>, kit: PrintKit, key: str, width: f32, fraction: f32, role: Meter) {
+    let filled = meter_position(width,fraction)
+    let remaining = std.num.max(0.0,width-33.0-filled)
+    v.stack(key,ui.Box { w: .Fixed(width), h: .Fixed(33.0) }) { mut v =>
+        v.row("rail",ui.Box { h: .Fill, align: .Center, pad: ui.Insets.xy(16.5,0.0) }) { mut v =>
+            if filled > 0.0 && !kit.lit.is_none() {
+                let tiles = std.num.max(1u64,(filled/56.0+0.5).to_u64())
+                for i in 0..tiles {
+                    v.image("tail$i",ui.Size { w: filled/tiles.to_f32(), h: 15.0 },if i+1 == tiles { kit.lit } else { kit.tail })
+                }
+            }
+            let mist = std.num.min(56.0,remaining)
+            if mist > 0.0 && !kit.scatter.is_none() {
+                v.image("dust",ui.Size { w: mist, h: 15.0 },kit.scatter)
+            }
+            if role is .Progress { print_trail(mut v,kit,"remaining",remaining-mist,false,false) }
+        }
+        v.row("marker",ui.Box { h: .Fill, align: .Center }) { mut v =>
+            if filled > 0.0 { v.rect("offset",ui.Box { w: .Fixed(filled) }) }
+            if !kit.beacon.is_none() {
+                v.image("tip",ui.Size { w: 33.0, h: 33.0 },kit.beacon)
+            } else { v.text("tip","+",v.style(ui.Style { color: .Some(accent()) })) }
+        }
+    }
+}
+
+// Where the pointer last crossed onto or off a resize bar, along its length.
+@derive(Copy)
+priv struct Grip {
+    priv held: bool = false
+    priv at: f32 = 0.0
+    priv span: f32 = 0.0
+    // Where the pointer is now, for the swelling under it.
+    priv near: f32 = 0.0
+}
+
+// The inked part of a bar. It reaches both ends together, from any origin.
+priv fn grip_reach(grip: Grip, grown: f32) -> (f32, f32) {
+    let t = std.num.clamp(grown,0.0,1.0)
+    let at = std.num.clamp(grip.at,0.0,grip.span)
+    (at*(1.0-t),at+(grip.span-at)*t)
+}
+
+// Tiles stay put along the bar while the ink spreads over them. Only the tile
+// at each moving end is cut short.
+priv fn print_grip<Msg>(mut v: ui.View<Msg>, kit: PrintKit, key: str, span: f32, start: f32, end: f32, upright: bool) {
+    if end-start < 0.5 { return }
+    let count = std.num.max(1u64,(span/72.0+0.5).to_u64())
+    let tile = span/count.to_f32()
+    if upright {
+        v.col(key,ui.Box { w: .Hug, pad: ui.Insets { left: 0.0, right: 0.0, top: start, bottom: 0.0 } }) { mut v => grip_tiles(mut v,kit,count,tile,start,end,true) }
+    } else {
+        v.row(key,ui.Box { w: .Hug, pad: ui.Insets { left: start, right: 0.0, top: 0.0, bottom: 0.0 } }) { mut v => grip_tiles(mut v,kit,count,tile,start,end,false) }
+    }
+}
+
+priv fn grip_tiles<Msg>(mut v: ui.View<Msg>, kit: PrintKit, count: u64, tile: f32, start: f32, end: f32, upright: bool) {
+    for i in 0..count {
+        let a = std.num.max(start,i.to_f32()*tile)
+        let b = std.num.min(end,(i+1).to_f32()*tile)
+        if b <= a { continue }
+        let turned = print_noise(i,3,11)%2 == 1
+        let id = if upright { if turned { kit.uprightBack } else { kit.upright } } else if turned { kit.underlineBack } else { kit.underline }
+        let size = if upright { ui.Size { w: 5.0, h: b-a } } else { ui.Size { w: b-a, h: 5.0 } }
+        if id.is_none() {
+            v.rect("tile$i",ui.Box { w: .Fixed(size.w), h: .Fixed(size.h), style: v.style(ui.Style { bg: .Some(accent()) }) })
+        } else { v.image("tile$i",size,id) }
+    }
+}
+
+priv const SWELL: f32 = 34.0
+
+// Extra points on one side of the stroke, in whole steps. The roughness
+// belongs to the bar, so the swelling passes over it as the pointer moves.
+priv fn swell_step(column: u64, near: f32, grown: f32, side: u64) -> f32 {
+    let d = (column.to_f32()*2.0+1.0-near)/SWELL
+    if d <= -1.0 || d >= 1.0 { return 0.0 }
+    let rise = (1.0-d*d)*(1.0-d*d)*3.4*std.num.clamp(grown,0.0,1.0)
+    let rough = (print_noise(column/2,side,23)%5).to_f32()*0.12
+    std.f32.floor(std.num.min(3.0,rise+(if rise > 0.4 { rough } else { 0.0 })))
+}
+
+// The stroke thickens from 3 to 9 points, the full width of the bar.
+priv fn print_swell<Msg>(mut v: ui.View<Msg>, near: f32, grown: f32, start: f32, end: f32, upright: bool) {
+    if grown < 0.05 || end-start < 2.0 { return }
+    v.canvas("swell",ui.Size { w: 9.0, h: 9.0 }) { mut c, _ =>
+        let from = (std.num.max(start,near-SWELL)/2.0).to_u64()
+        let to = (std.num.max(0.0,std.num.min(end,near+SWELL))/2.0).to_u64()
+        for i in from..to {
+            let over = swell_step(i,near,grown,0)
+            let under = swell_step(i,near,grown,1)
+            if over+under < 1.0 { continue }
+            let mid = 4.5+(under-over)*0.5
+            let a = i.to_f32()*2.0
+            let p = if upright { ui.canvas.Pt.new(mid,a) } else { ui.canvas.Pt.new(a,mid) }
+            let q = if upright { ui.canvas.Pt.new(mid,a+2.0) } else { ui.canvas.Pt.new(a+2.0,mid) }
+            c.line(p,q,ui.canvas.StrokeStyle { width: 3.0+over+under, ink: ui.Color.srgb(221,10,48,1.0) })
+        }
+    }
+}
+
+test "the stroke swells under the pointer in whole steps and tapers to nothing" {
+    for side in 0..2 {
+        assert swell_step(50,101.0,1.0,side) == 3.0
+        assert swell_step(50,101.0,0.0,side) == 0.0
+        assert swell_step(20,101.0,1.0,side) == 0.0 && swell_step(80,101.0,1.0,side) == 0.0
+        for i in 30..70 {
+            let step = swell_step(i,101.0,1.0,side)
+            assert step >= 0.0 && step <= 3.0 && step == std.f32.floor(step)
+        }
+    }
+}
+
+test "resize strokes turn without losing ink and spread from the pointer" {
+    let flat = underline_pixels()
+    let tall = stroke_pixels(true,false)
+    let back = stroke_pixels(true,true)
+    assert stroke_pixels(false,false) == flat
+    for x in 0..72 {
+        for y in 0..5 {
+            assert tall[(x*5+y)*4+3] == flat[(y*72+x)*4+3]
+            assert back[((71-x)*5+4-y)*4+3] == flat[(y*72+x)*4+3]
+        }
+        // Every row keeps a solid center, so the bar never breaks.
+        assert tall[(x*5+2)*4+3] > 0 && back[(x*5+2)*4+3] > 0
+    }
+    // Both ends of a tile ink the same rows, whichever way round it is.
+    for y in 0..5 {
+        let solid = tall[y*4+3] > 0
+        assert (tall[(71*5+y)*4+3] > 0) == solid && (back[y*4+3] > 0) == solid && (back[(71*5+y)*4+3] > 0) == solid
+    }
+    let grip = Grip { held: true, at: 100.0, span: 400.0 }
+    assert grip_reach(grip,0.0) == (100.0,100.0)
+    assert grip_reach(grip,0.5) == (50.0,250.0)
+    assert grip_reach(grip,1.0) == (0.0,400.0)
+    assert grip_reach(Grip { held: true, at: 900.0, span: 400.0 },0.0) == (400.0,400.0)
+}
+
+test "print masks are stable, preserve the label interior and fade off the wire" {
+    let stamp = stamp_pixels(7,false)
+    assert stamp == stamp_pixels(7,false)
+    assert stamp.len() == 108*28*4
+    let transparent = false
+    for x in 0..108 {
+        if stamp[x*4+3] == 0 { transparent = true }
+        if x >= 3 && x < 105 { assert stamp[(14*108+x)*4+3] == 255 }
+    }
+    assert transparent
+    let wire = wire_pixels(true)
+    assert wire.len() == 36*7*4
+    assert wire[(3*36+1)*4+3] > wire[7]
+    let star = point_pixels(true,255.0)
+    assert star.len() == 21*21*4
+    assert star[(10*21+10)*4+3] == 255 && star[3] == 0 && star[(10*21)*4+3] == 0
+}

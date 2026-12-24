@@ -1,0 +1,251 @@
+namespace tutor
+
+// A standard library entry, or a proposed word. An empty detail marks a module.
+priv struct Suggestion { priv label: str, priv detail: str }
+
+priv struct Completion {
+    priv row: u64 = 0
+    priv start: u64 = 0
+    priv items: Vec<Suggestion> = []
+    priv picked: u64 = 0
+    // Enter keeps its usual meaning until the learner chooses with the arrows.
+    priv chosen: bool = false
+}
+
+priv const HINT_ROWS: u64 = 6
+priv const HINT_LIMIT: u64 = 1000
+
+priv const WORDS: str = "assert break catch const continue defer else ensures enum errdefer fail fails false fn for from if impl in is let loop match move mut namespace needs priv provide pub requires return struct test trait true try type view where while"
+priv const TYPES: str = "Map Option Ordering Result Set Vec bool f32 f64 i32 i64 str u8 u16 u32 u64"
+priv const PRELUDE: str = "Map Option Ordering Result Set Vec"
+// The next word is the learner's own new name.
+priv const NAMING: str = "let fn struct enum namespace for const test type trait"
+
+priv fn one_of(words: str, word: str) -> bool {
+    for w in words.split(" ") { if w == word { return true } }
+    false
+}
+
+priv fn name_byte(c: u8) -> bool {
+    c == 95 || (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
+}
+
+priv fn begins(word: str, typed: str) -> bool {
+    if typed.len() > word.len() { return false }
+    for i in 0..typed.len() {
+        let a = word.byte(i)
+        let b = typed.byte(i)
+        if a >= 65 && a <= 90 { a += 32 }
+        if b >= 65 && b <= 90 { b += 32 }
+        if a != b { return false }
+    }
+    true
+}
+
+priv fn parse_index(text: str) -> Vec<Suggestion> {
+    let out: Vec<Suggestion> = []
+    for line in text.lines() {
+        let tab = line.find("\t") ?? continue
+        out.push(Suggestion { label: line[0..tab].clone(), detail: line[tab+1..line.len()].clone() })
+    }
+    out
+}
+
+// Text and comments take prose. Code inside ${...} still completes.
+priv fn in_code(line: str, caret: u64) -> bool {
+    let quoted = false
+    let depth: u64 = 0
+    let i: u64 = 0
+    while i < caret {
+        let c = line.byte(i)
+        if quoted {
+            if c == 92 { i += 1 }
+            else if c == 34 { quoted = false }
+            else if c == 36 && i+1 < caret && line.byte(i+1) == 123 { depth += 1; quoted = false; i += 1 }
+        } else if c == 39 {
+            // A character literal can hold a quote.
+            let end = i+1
+            while end < line.len() && line.byte(end) != 39 { if line.byte(end) == 92 { end += 1 }; end += 1 }
+            i = end
+        } else if c == 34 { quoted = true }
+        else if c == 125 && depth > 0 { depth -= 1; quoted = true }
+        else if c == 47 && i+1 < caret && line.byte(i+1) == 47 { return false }
+        i += 1
+    }
+    !quoted
+}
+
+// Where the string around a caret begins, or the caret itself outside one.
+priv fn quote_start(line: str, caret: u64) -> u64 {
+    let depth: u64 = 0
+    let quoted = false
+    let start = caret
+    let i: u64 = 0
+    while i < caret {
+        let c = line.byte(i)
+        if quoted {
+            if c == 92 { i += 1 }
+            else if c == 34 { quoted = false }
+            else if c == 36 && i+1 < caret && line.byte(i+1) == 123 { depth += 1; quoted = false; i += 1 }
+        } else if c == 34 {
+            quoted = true
+            if depth == 0 { start = i }
+        } else if c == 125 && depth > 0 { depth -= 1; quoted = true }
+        i += 1
+    }
+    if depth > 0 { start } else { caret }
+}
+
+// Names from the index, one level at a time. Modules lead.
+priv fn library(index: [Suggestion], path: str, typed: str) -> Vec<Suggestion> {
+    let out: Vec<Suggestion> = []
+    for entry in index {
+        if !entry.label.starts_with(path) { continue }
+        let rest = entry.label[path.len()..entry.label.len()]
+        let end = rest.find(".") ?? rest.len()
+        let part = rest[0..end]
+        if !begins(part,typed) { continue }
+        if out.len() > 0 && out[out.len()-1].label == part { continue }
+        if out.len() == HINT_LIMIT { break }
+        out.push(Suggestion { label: part.clone(), detail: if end == rest.len() { entry.detail.clone() } else { "" } })
+    }
+    let sorted: Vec<Suggestion> = []
+    for item in out { if item.detail.is_empty() { sorted.push(item.clone()) } }
+    for item in out { if !item.detail.is_empty() { sorted.push(item.clone()) } }
+    sorted
+}
+
+// The buffer's own words come first, then the language's.
+priv fn local_names(syntax: Syntax, typed: str, skip: u64) -> Vec<Suggestion> {
+    let found: Vec<str> = []
+    let seen = Set.new<str>()
+    let text = syntax.text
+    let i: u64 = 0
+    while i < text.len() {
+        if !name_byte(text.byte(i)) { i += 1; continue }
+        let start = i
+        while i < text.len() && name_byte(text.byte(i)) { i += 1 }
+        let kind = syntax.colors[start]
+        let first = text.byte(start)
+        let word = text[start..i]
+        if start == skip || kind == 2 || kind == 4 || (first >= 48 && first <= 57) || !begins(word,typed) { continue }
+        if one_of(WORDS,word) || one_of(TYPES,word) || word == "std" { continue }
+        if seen.insert(word.clone()) { found.push(word.clone()) }
+    }
+    found.sort()
+    let out: Vec<Suggestion> = []
+    for word in found { out.push(Suggestion { label: word.clone(), detail: "in this file" }) }
+    if begins("std",typed) { out.push(Suggestion { label: "std", detail: "" }) }
+    for word in TYPES.split(" ") { if begins(word,typed) { out.push(Suggestion { label: word.clone(), detail: "type" }) } }
+    for word in WORDS.split(" ") { if begins(word,typed) { out.push(Suggestion { label: word.clone(), detail: "keyword" }) } }
+    out
+}
+
+// The highlighted source must match the lines.
+priv fn suggest(lines: [ui.TextField], syntax: Syntax, index: [Suggestion], row: u64, asked: bool) -> Completion {
+    if row >= lines.len() { return Completion {} }
+    let line = lines[row].value
+    let caret = lines[row].selection.caret
+    if caret != lines[row].selection.anchor || !in_code(line,caret) { return Completion {} }
+    // Finish words at their end, so accepting never splits one.
+    if caret < line.len() && name_byte(line.byte(caret)) { return Completion {} }
+    let start = caret
+    while start > 0 && name_byte(line.byte(start-1)) { start -= 1 }
+    let typed = line[start..caret]
+    if !typed.is_empty() && typed.byte(0) >= 48 && typed.byte(0) <= 57 { return Completion {} }
+    let offset: u64 = 0
+    for i in 0..row { offset += lines[i].value.len()+1 }
+    // Block strings and other spans the line alone cannot show.
+    if start > 0 && offset+start <= syntax.colors.len() && syntax.colors[offset+start-1] == 2 { return Completion {} }
+    let items: Vec<Suggestion> = []
+    let range = start > 1 && line.byte(start-1) == 46 && line.byte(start-2) == 46
+    if start > 0 && line.byte(start-1) == 46 && !range {
+        let head = start-1
+        while head > 0 && (name_byte(line.byte(head-1)) || line.byte(head-1) == 46) { head -= 1 }
+        let path = line[head..start]
+        let root = path[0..path.find(".") ?? 0]
+        if root == "std" { items = library(index,path,typed) }
+        else if one_of(PRELUDE,root) { items = library(index,"std.$path",typed) }
+        else {
+            let value = receiver(line,start-1)
+            // 12. is the start of a decimal.
+            if value.is_empty() || (value.byte(0) >= 48 && value.byte(0) <= 57) { return Completion {} }
+            // Half-typed code in a string can unbalance its braces, so look up from its start.
+            items = members(World { text: masked(syntax), at: offset+quote_start(line,start-1) },index,value,typed)
+        }
+    } else {
+        if typed.len() < 2 && !asked { return Completion {} }
+        let before = line[0..start].trim().split(" ")
+        if before.len() > 0 && one_of(NAMING,before[before.len()-1]) { return Completion {} }
+        items = local_names(syntax,typed,offset+start)
+    }
+    // Nothing left to add. A finished module name can still offer its dot.
+    if items.len() == 1 && items[0].label == typed && !items[0].detail.is_empty() { return Completion {} }
+    Completion { row, start, items: move items }
+}
+
+priv fn accept(mut s: Desk, n: u64, mut cmds: ui.Cmds<Action>) {
+    let row = s.hints.row
+    if n >= s.hints.items.len() || row >= s.lines.len() { return }
+    let item = s.hints.items[n]
+    let text = if item.detail.is_empty() { "${item.label}." } else { item.label.clone() }
+    let caret = s.lines[row].selection.caret
+    let span = ui.FieldSelection { anchor: s.hints.start, caret }
+    // Paste makes the replacement one undo step.
+    let _ = s.lines[row].apply_change(ui.FieldChange { operation: .Paste, selection: span, text })
+    cmds.focus(line_id(row))
+}
+
+priv fn hint_move(mut c: Completion, down: bool) {
+    let n = c.items.len()
+    if n == 0 { return }
+    c.chosen = true
+    c.picked = if down { (c.picked+1)%n } else { (c.picked+n-1)%n }
+}
+
+// Hang the list outside the code's scroll area, which would clip it. The
+// scroll offset is not known here, so stop at the pane's lower edge.
+priv fn hint_list(s: Desk, pane: f32, edge: f32, below: f32, mut v: ui.View<Action>) {
+    let c = s.hints
+    if c.items.is_empty() || c.row >= s.lines.len() { return }
+    let line = s.lines[c.row].value
+    let font = ui.Font.sized(15.0,ui.FACE_USER)
+    let small = ui.Font.sized(12.0,ui.FACE_USER)
+    let width = std.num.min(400.0,pane-26.0)
+    // Pane padding, line number, gap and field padding, less the list's own.
+    let x = 44.0+v.measure_text(line[0..std.num.min(c.start,line.len())],font)
+    let left = std.num.max(13.0,std.num.min(x,pane-width-13.0))
+    let top = std.num.min(18.0+26.0*(c.row+1).to_f32(),edge)
+    let about = c.items[c.picked].detail.starts_with("pub ")
+    let extra: f32 = if about { 46.0 } else { 2.0 }
+    let rows = HINT_ROWS
+    while rows > 2 && top+extra+24.0*rows.to_f32() > edge+below { rows -= 1 }
+    let first = if c.picked >= rows { c.picked+1-rows } else { 0 }
+    let last = std.num.min(c.items.len(),first+rows)
+    let height = extra+24.0*(last-first).to_f32()
+    let layer = ui.Style { overlay: true, blocks_input: false }
+    v.stack("suggestions",ui.Box { h: .Fixed(0.0) }) { mut v => v.row("hints",ui.Box { w: .Hug, h: .Fixed(top+height), pad: ui.Insets { left, right: 0.0, top, bottom: 0.0 }, style: v.style(layer) }) { mut v =>
+        v.col("list",ui.Box { w: .Fixed(width), h: .Fixed(height), pad: ui.Insets.all(1.0), style: v.style(ui.Style { overlay: true, bg: .Some(grey(17)), border: .Some(grey(54)), border_w: 1.0 }) }) { mut v =>
+            for n in first..last {
+                let item = c.items[n]
+                let active = n == c.picked
+                let shade = v.style(ui.Style { overlay: true, bg: .Some(if active { grey(38) } else { grey(17) }), hover_bg: .Some(grey(46)) })
+                v.row("hint$n",ui.Box { h: .Fixed(24.0), pad: ui.Insets.xy(8.0,0.0), align: .Center, gap: 10.0, style: shade }) { mut v =>
+                    v.text("label",item.label,v.style(ui.Style { font, color: .Some(if active { grey(250) } else { grey(205) }), ..layer }))
+                    v.space()
+                    let kind = if item.detail.is_empty() { "module" } else if item.detail.starts_with("pub fn std.") { "std" } else if item.detail.starts_with("pub fn ") { "function" } else if item.detail.starts_with("pub ") { "std" } else { item.detail }
+                    v.text("kind",kind,v.style(ui.Style { font: small, color: .Some(grey(140)), ..layer }))
+                }
+                v.on_click(.Accept(n))
+            }
+            if about {
+                let detail = c.items[c.picked].detail
+                let sig = detail[4..detail.len()]
+                let shown = if sig.len() > 104 { "${sig[0..sig.floor_char_boundary(104)]}…" } else { sig.clone() }
+                v.row("about",ui.Box { h: .Fixed(44.0), pad: ui.Insets.xy(8.0,6.0), style: v.style(ui.Style { overlay: true, bg: .Some(grey(23)) }) }) { mut v =>
+                    v.text_box("sig",shown,.Fill,.Hug,v.style(ui.Style { font: small, color: .Some(grey(190)), ..layer }))
+                }
+            }
+        }
+    } }
+}

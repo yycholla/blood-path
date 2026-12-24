@@ -1,0 +1,103 @@
+namespace tutor
+
+// Only report named quantities with a meaning in the lesson. Missing
+// bindings are valid (including solutions using a single expression).
+priv fn observe_source(path: str, text: str, mut names: Vec<str>) -> str needs { PreviewHost } {
+    let spec: Vec<str> = match path.replace("modules/","") {
+        "basics/names" => ["stock","boxes","per_box"]
+        "basics/shift" => ["shift","base"]
+        "types/ticket" => ["ticket","total"]
+        "types/debug" => ["can_enter","minimum"]
+        "collections/walk" => ["sum","total"]
+        "collections/peaks" => ["peaks","count"]
+        "ownership/receipt" => ["receipt","total"]
+        "ownership/batch" => ["append_valid","limit","added"]
+        "errors/screen" | "patterns/survey" => ["accepted","count"]
+        "errors/review" => ["delay","n"]
+        "patterns/protocol" => ["decode","n"]
+        "patterns/review" => ["choose","metres"]
+        "fieldwork/lines" => ["occupied","count"]
+        "fieldwork/aggregate" => ["summarize","count","total"]
+        "fieldwork/report" => ["report","count","sum"]
+        _ => return text.clone()
+    }
+    if text.contains("tutor_observed") { return text.clone() }
+    let capture = ""
+    let args: u64 = 0
+    let tail: u64 = 0
+    for i in 1..spec.len() {
+        let points = Vec.filled<u32>(2,0)
+        PreviewHost.binding(std.bytes.of_str(text),std.bytes.of_str(spec[0]),std.bytes.of_str(spec[i]),mut points)
+        if points[1] == 0 { continue }
+        args = points[0].to_u64()
+        tail = points[1].to_u64()
+        names.push(spec[i].clone())
+        capture.push("tutor_observed.push(std.text.show(${spec[i]}))\n")
+    }
+    if names.is_empty() { return text.clone() }
+    let comma = if spec[0] == "stock" { "" } else { ", " }
+    "${text[0..args]}mut tutor_observed: Vec<str>$comma${text[args..tail]}$capture${text[tail..text.len()]}"
+}
+
+// The driver appends one local snapshot per call after the normal results.
+// An early return skips the capture, leaving that frame result-only.
+priv fn apply_observations(path: str, mut d: Demo, names: Vec<str>, values: Vec<str>) -> bool {
+    if names.is_empty() { return apply_preview(path,mut d,values) }
+    if values.len() < d.frames.len() { return false }
+    let offset = values.len()-d.frames.len()
+    let results: Vec<str> = []
+    for i in 0..offset { results.push(values[i].clone()) }
+    if !apply_preview(path,mut d,results) { return false }
+    for i in 0..d.frames.len() {
+        let row = std.json.decode<Vec<str>>(values[offset+i]) ?? return false
+        if row.len() != names.len() { continue }
+        let labels: Vec<str> = []
+        for j in 0..names.len() {
+            let name = names[j]
+            let value = row[j]
+            let n = std.num.parse_i64(value) ?? { let _ = std.num.parse_u64(value) ?? continue; std.i64.MAX }
+            labels.push("$name = $value")
+            match name {
+                "boxes" => {
+                    d.frames[i].has_boxes = true
+                    d.frames[i].count = std.num.clamp(n,0,6).to_u64()
+                }
+                "per_box" => d.frames[i].items = .Some(std.num.clamp(n,0,12).to_u64())
+                "minimum" => d.frames[i].threshold = .Some(n)
+                "limit" => {
+                    d.frames[i].panel.names[1] = "LIMIT"
+                    d.frames[i].panel.values[1] = short_value(value)
+                }
+                "n" => d.frames[i].reading = .Some(n)
+                "metres" => {
+                    d.frames[i].panel.names[0] = "ADAPTED"
+                    d.frames[i].panel.values[0] = short_value("$value m")
+                }
+                "count" | "added" | "sum" => {
+                    if d.sky is .Stars { d.frames[i].reading = .Some(n) }
+                    if d.frames[i].panel.kind is .Ledger && name != "added" {
+                        if name == "sum" && d.frames[i].panel.names[2] == "COUNT" {
+                            let count = d.frames[i].panel.values[2].clone()
+                            d.frames[i].panel.names[2] = "COUNT / SUM"
+                            d.frames[i].panel.values[2] = short_value("$count/$value")
+                        } else {
+                            d.frames[i].panel.names[2] = std.text.upper(name)
+                            d.frames[i].panel.values[2] = short_value(value)
+                        }
+                    }
+                }
+                "total" | "base" => {
+                    if d.sky is .Stars && d.frames[i].reading.is_none() { d.frames[i].reading = .Some(n) }
+                    if path.ends_with("ownership/receipt") {
+                        d.frames[i].panel.names[0] = "TOTAL KITS"
+                        d.frames[i].panel.values[0] = short_value(value)
+                    }
+                    if d.sky is .Clock && d.frames[i].duration.is_none() { d.frames[i].minutes = .Some(std.num.max(0i64,n).to_u64()) }
+                }
+                _ => {}
+            }
+        }
+        d.frames[i].bindings = std.text.join(labels,"    ")
+    }
+    true
+}

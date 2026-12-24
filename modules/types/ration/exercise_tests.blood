@@ -1,0 +1,9 @@
+namespace lab
+
+test "Audit the water ration" {
+    assert ration(1.5) == 0.0
+    assert ration(1.99) == 0.0
+    assert ration(2.0) == 1.0
+    assert ration(2.5) == 1.25
+    assert ration(5.0) == 2.5
+}

@@ -1,0 +1,236 @@
+namespace tutor
+
+// The three instrument readings share the same horizontal layout. The
+// headings describe what the value in each position means for this trace.
+priv fn trace(mut d: Demo, label: str, code: str, result: str, move panel: Panel) {
+    d.frames.push(Frame { label: label.clone(), code: code.clone(), result: result.clone(), panel: move panel })
+}
+
+priv fn lesson_trace(id: str, alt: bool) -> Demo {
+    let d = Demo { sky: .Console }
+    match id {
+        "basics/text" => {
+            d.prompt = "The sign must read Ridge. A dot marks a space. Compare the first letter and the last character."
+            for word in ["ridge","Ridge ","Ridge"] {
+                let visible = word.replace(" ","·")
+                let ok = word == "Ridge"
+                trace(mut d,visible,"\"$word\" == \"Ridge\"","$ok",Panel { kind: .Badge, names: ["REQUIRED","RECEIVED","MATCH"], values: ["Ridge",visible.clone(),if ok { "yes" } else { "no" }] })
+            }
+        }
+        "basics/label" | "models/badge" => {
+            let badge = id == "models/badge"
+            d.prompt = if badge { "Read both fields of a Site. Does a code of zero still appear on the badge?" } else { "Choose a station. The space and # stay in place when the station and channel change." }
+            let names: Vec<str> = if badge { ["Peak","Bay"] } else { ["Mesa","São","Mesa"] }
+            let numbers: Vec<str> = if badge { ["3","0"] } else { ["7","12","12"] }
+            for i in 0..names.len() {
+                let name = names[i]
+                let n = numbers[i]
+                let out = "$name #$n"
+                let code = if badge { "Site { name: \"$name\", code: $n }" } else { "label(\"$name\", $n)" }
+                let label = if badge { name.clone() } else { "$name $n" }
+                trace(mut d,label,code,out,Panel { kind: .Badge, names: if badge { ["SITE.NAME","SITE.CODE","BADGE"] } else { ["STATION","CHANNEL","CALL SIGN"] }, values: [name.clone(),n.clone(),out.clone()] })
+            }
+        }
+        "types/signed" | "models/rise" => {
+            let map = id == "models/rise"
+            d.prompt = if map { "Reverse the route, then move sideways. Which coordinate controls the vertical change?" } else { "Subtract the starting temperature from the final one. Compare a fall, a rise across zero and no change." }
+            let starts: Vec<i64> = if map { [10,6,10,10] } else { [5,-4,-2] }
+            let ends: Vec<i64> = if map { [6,10,10,10] } else { [2,3,-2] }
+            let labels: Vec<str> = if map { ["A to B","B to A","A to A","Across"] } else { ["Fall","Rise","Same"] }
+            for i in 0..starts.len() {
+                let a = starts[i]
+                let b = ends[i]
+                let x: i64 = if i == 1 { 9 } else { 2 }
+                let u: i64 = if i == 1 || i == 2 { 2 } else { 9 }
+                let left = if map { "($x, $a)" } else { "$a°" }
+                let right = if map { "($u, $b)" } else { "$b°" }
+                trace(mut d,labels[i],if map { "rise(start, end)" } else { "change($a, $b)" },"${b-a}",Panel {
+                    kind: if map { .Route } else { .Temperature }, names: ["START","CHANGE","END"], values: [left,"${b-a}",right],
+                    from: a.to_f32(), to: b.to_f32(), x1: x.to_f32(), x2: u.to_f32() })
+            }
+        }
+        "types/decimal" | "types/ration" => {
+            let reserve = id == "types/ration"
+            if reserve { d.modes = ["Bug","Fixed"] }
+            d.prompt = if reserve { "Keep less than two litres in reserve. Compare the valves at exactly 2.0 litres." } else { "Divide the water equally between two teams. Try half a litre. How much reaches each team?" }
+            let amounts: Vec<f32> = if reserve { [1.5,2.0,5.0] } else { [0.0,0.5,3.0] }
+            let labels = if reserve { ["1.5","2.0","5.0"] } else { ["0.0","0.5","3.0"] }
+            let halves = if reserve { ["0.75","1.0","2.5"] } else { ["0.0","0.25","1.5"] }
+            for i in 0..3 {
+                let n = amounts[i]
+                let open = !reserve || n > 2.0 || (alt && n == 2.0)
+                let share = if open { halves[i] } else { "0.0" }
+                let l = labels[i]
+                let code = if !reserve { "half($l)" } else { "ration($l)" }
+                trace(mut d,l,code,"$share L per team",Panel { kind: .Water, names: ["TEAM A",if open { "STARTING L" } else { "RESERVE" },"TEAM B"], values: [share.clone(),l.clone(),share.clone()], from: n, to: if open { n/2.0 } else { 0.0 } })
+            }
+        }
+        "ownership/alert" | "ownership/seal" | "ownership/review" | "ownership/receipt" => return handoff(id,alt)
+        "patterns/strategy" | "patterns/adapter" | "patterns/review" => return rules(id,alt)
+        "fieldwork/station" | "fieldwork/sandbox" => return files(id,alt)
+        "fieldwork/report" | "fieldwork/lines" | "errors/screen" | "ownership/batch" => return audit_trace(id,alt)
+        _ => {}
+    }
+    move d
+}
+
+priv fn handoff(id: str, alt: bool) -> Demo {
+    let d = Demo { sky: .Console }
+    let source = "Ada"
+    let input = "Ada"
+    let output = "Ada!"
+    let operation = "alert(name)"
+    let action = "clone"
+    let remains = "Ada"
+    let detail = "Ada!"
+    match id {
+        "ownership/alert" => {
+            d.prompt = "Follow the original name and its copy. Which one gets the exclamation point?"
+            d.modes = ["Ada","Empty"]
+            if alt { source = "\"\""; input = source; output = "!"; remains = source; detail = output }
+        }
+        "ownership/seal" => {
+            d.prompt = "The caller gives up text. After the period is added, check whether the old binding can still be read."
+            d.modes = ["sent","Empty"]
+            source = if alt { "\"\"" } else { "sent" }
+            input = source
+            output = if alt { "." } else { "sent." }
+            detail = output
+            remains = "moved"
+            operation = "seal(move text)"
+            action = "move"
+        }
+        "ownership/review" => {
+            d.prompt = "The note moves into the function. The site is borrowed. Which value can the caller still use?"
+            d.modes = ["Bay","Hill"]
+            let site = if alt { "Hill" } else { "Bay" }
+            input = if alt { "Check" } else { "Fix" }
+            source = "$site + $input"
+            remains = site
+            action = "move text"
+            operation = "note(site, move text)"
+            output = "$input at $site"
+            detail = output
+        }
+        _ => {
+            d.prompt = "Keep the original site while the receipt takes a copy. Change the box count and inspect both receipt fields."
+            d.modes = ["Hill × 3","Bay × 0"]
+            source = if alt { "Bay" } else { "Hill" }
+            input = source
+            remains = source
+            operation = if alt { "receipt(site, 0)" } else { "receipt(site, 3)" }
+            output = if alt { "Bay: 0" } else { "Hill: 12" }
+            detail = "name = $source   summary = $output"
+        }
+    }
+    let labels = ["Before",action.clone(),"Return","Read"]
+    for i in 0..4 {
+        let caller = if i == 0 { source } else { remains }
+        let inside = if i == 1 { input } else { "—" }
+        let returned = if i >= 2 { output } else { "—" }
+        let out = if i == 0 { "caller holds $source" } else if i == 1 { "$action → $input" } else if i == 2 { detail } else if remains == "moved" { "text is no longer available" } else { "$remains is still available" }
+        trace(mut d,labels[i],operation,out,Panel { kind: .Transfer, names: ["CALLER","FUNCTION","RETURNED"], values: [caller.clone(),inside.clone(),returned.clone()], from: if i == 3 { 0.0 } else { i.to_f32() } })
+    }
+    move d
+}
+
+priv fn rules(id: str, alt: bool) -> Demo {
+    let d = Demo { sky: .Console }
+    if id == "patterns/strategy" {
+        d.prompt = "Keep the same two readings and change the scoring rule. Which reading is higher when both are negative?"
+        d.modes = ["Highest","Total"]
+        for a in [4i64,-2,0] {
+            let b: i64 = if a == 4 { 9 } else if a == -2 { -3 } else { 0 }
+            let result = if alt { a+b } else { std.num.max(a,b) }
+            let rule = d.modes[if alt { 1 } else { 0 }].clone()
+            trace(mut d,"$a, $b","score(.$rule, $a, $b)","$result",Panel { kind: .Rule, names: ["A",rule,"B"], values: ["$a","$result","$b"], from: a.to_f32(), to: b.to_f32() })
+        }
+    } else {
+        let choose = id == "patterns/review"
+        if choose { d.modes = ["Combine","Difference"] }
+        d.prompt = if choose { "Convert the device reading once. Switch rules without changing the inputs. Which distance is subtracted?" } else { "The legacy device reports kilometres. Change the sign. What stays the same when you convert to metres?" }
+        let values: Vec<i64> = if choose { [2,1,0] } else { [3,-1,0] }
+        for km in values {
+            let metres = km*1000
+            let current: i64 = if km == 2 { 300 } else if km == 1 { 1100 } else { 0 }
+            let answer = if alt { metres-current } else { metres+current }
+            let expr = if !choose { "adapt(old).metres" } else if alt { "Difference in metres" } else { "Combined metres" }
+            trace(mut d,"$km km",expr,"$answer m",Panel { kind: .Transfer, names: ["LEGACY",if choose { "ADAPTED" } else { "CONVERSION" },if choose { "CURRENT" } else { "READING" }], values: ["$km km",if choose { "$metres m" } else { "× 1000" },if choose { "$current m" } else { "$metres m" }], from: 3.0 })
+        }
+    }
+    move d
+}
+
+priv fn files(id: str, alt: bool) -> Demo {
+    let d = Demo { sky: .Console }
+    if id == "fieldwork/station" {
+        d.prompt = "Read site, then try an absent path. Dots mark spaces. Which branch supplies unknown?"
+        d.modes = ["site","absent"]
+        for i in 0..3 {
+            let path = d.modes[if alt { 1 } else { 0 }].clone()
+            let raw = if alt { "missing" } else { "·Ridge↵" }
+            let out = if alt { "unknown" } else { "Ridge" }
+            let labels = ["Open","Read",if alt { "Default" } else { "Trim" }]
+            trace(mut d,labels[i],if i == 0 { "Path" } else if i == 1 { "Read" } else { "station(\"$path\")" },if i == 0 { path } else if i == 1 { raw } else { out },Panel { kind: .File, names: ["PATH","READ","RETURN"], values: [path.clone(),if i > 0 { raw.clone() } else { "—" },if i == 2 { out.clone() } else { "—" }], from: i.to_f32() })
+        }
+    } else {
+        d.prompt = "Run probe twice. Watch site disappear between calls. Each call gets a fresh in-memory filesystem."
+        for i in 0..6 {
+            let run = i/3+1
+            let stage = i%3
+            let labels = ["New","Write","Read"]
+            trace(mut d,"$run ${labels[stage]}",if stage == 2 { "probe()   // call $run" } else { "Call $run · ${labels[stage]}" },if stage == 0 { "empty filesystem" } else if stage == 1 { "site written" } else { "Ridge" },Panel { kind: .File, names: ["MEMFS","SITE","RETURN"], values: ["run $run",if stage == 0 { "absent" } else { "··Ridge··" },if stage == 2 { "Ridge" } else { "—" }], from: stage.to_f32() })
+        }
+    }
+    move d
+}
+
+priv fn audit_trace(id: str, alt: bool) -> Demo {
+    let d = Demo { sky: .Console, modes: ["Set A","Set B"] }
+    let lines: Vec<str> = []
+    match id {
+        "ownership/batch" => {
+            d.prompt = "Start with [7]. Compare limits on the same batch. The return value counts new entries only."
+            d.modes = ["Short","Long"]
+            lines = ["-1","0","2","2","8","10","11"]
+        }
+        "errors/screen" => {
+            d.prompt = "Count positive delays. Try the second batch to see whether a repeated delay counts twice."
+            lines = if alt { ["2","2","-3"] } else { ["0","oops"," 5 ","8"," "] }
+        }
+        "fieldwork/lines" => {
+            d.prompt = "A dot marks a space. Compare blank lines with a line containing several words. What increments the count?"
+            lines = if alt { ["  ","one two"," ","three"] } else { ["one"," ","two"] }
+        }
+        _ => {
+            d.prompt = "Read each line of the log. Predict which lines change both counters. Compare Sample with input.txt."
+            d.modes = ["Example","input.txt"]
+            lines = if alt { ["12","noise"," 8","0","4"] } else { ["5"," 10","0","noise"] }
+        }
+    }
+    let count: u64 = 0
+    let sum: u64 = 0
+    let log = "[7"
+    for i in 0..lines.len() {
+        let raw = lines[i].replace(" ","·")
+        let text = lines[i].trim()
+        let parsed: Option<u64> = try std.num.parse_u64(text)
+        let n = parsed ?? 0
+        let batch = id == "ownership/batch"
+        let occupied = id == "fieldwork/lines"
+        let limit: u64 = if alt { 10 } else { 5 }
+        let keep = if batch { parsed.is_some() && n <= limit } else if occupied { !text.is_empty() } else { n > 0 }
+        if keep {
+            count += 1
+            sum += n
+            if batch { log.push(", $n") }
+        }
+        let status = if keep { "keep" } else if text.is_empty() { "blank" } else if batch { "outside" } else if parsed.is_none() { "invalid" } else { "zero" }
+        let report = id == "fieldwork/report"
+        let result = if report { "$count samples / $sum total" } else if batch { "$log]   added $count" } else { "count = $count" }
+        let code = if batch { "Entry $raw, limit $limit" } else { "Line ${i+1}" }
+        let readout = if report { "$count / $sum" } else if batch { "$count / ${count+1}" } else { "$count" }
+        trace(mut d,"${i+1}",code,result,Panel { kind: .Ledger, names: ["INPUT", "DECISION",if report { "COUNT / SUM" } else if batch { "ADDED / LEN" } else { "COUNT" }], values: [raw,status,readout], from: i.to_f32(), to: if keep { 1.0 } else { 0.0 }, rows: lines.clone() })
+    }
+    move d
+}

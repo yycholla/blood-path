@@ -1,0 +1,8 @@
+namespace lab
+
+// Copy the name, append ! to the copy and return it.
+// Keep the input available to the caller.
+pub fn alert(name: str) -> str {
+    // Your code here
+    name.clone()
+}

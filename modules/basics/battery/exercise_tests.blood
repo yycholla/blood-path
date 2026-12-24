@@ -1,0 +1,10 @@
+namespace lab
+
+test "Low battery" {
+    assert battery(0) == "low"
+    assert battery(10) == "low"
+    assert battery(19) == "low"
+    assert battery(20) == "ready"
+    assert battery(21) == "ready"
+    assert battery(100) == "ready"
+}

@@ -1,0 +1,6 @@
+namespace lab
+
+pub fn status(value: Option<i64>) -> str {
+    // Your code here
+    "missing"
+}

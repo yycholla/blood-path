@@ -1,0 +1,20 @@
+Package {
+    name: "tutor"
+    version: "0.1.0"
+    entry: "tutor.main"
+    test_deps: [Dep { name: "verify", source: .Blood }, Dep { name: "terminal", source: .Blood, caps: [.Env], allow_ffi: true }]
+    ffi: .Some { value: Ffi {
+        symbols: ["tutor_highlight", "tutor_lsp_*", "tutor_preview_*"]
+        linux: Link {
+            c_sources: ["lsp_host.c", "preview_host.c", "syntax/highlight.c", "syntax/src/parser.c", "syntax/src/scanner.c"]
+            include_dirs: ["syntax/src"]
+            libs: ["tree-sitter"]
+        }
+    } }
+    deps: [
+        Dep { name: "toml", source: .Blood }
+        Dep { name: "diff", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_diff_abi_version", "blood_diff_lines", "blood_diff_patch", "blood_diff_unified", "blood_differ_free", "blood_differ_lines", "blood_differ_new", "blood_differ_unified", "blood_edit_find", "blood_edit_replace"] }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "vt", source: .Blood }
+    ]
+}

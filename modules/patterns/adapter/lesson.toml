@@ -1,0 +1,23 @@
+title = "Adapter · translate a reading"
+difficulty = "intermediate"
+estimated_minutes = 15
+type = "exercise"
+
+[knowledge]
+requires = ["#structs","#calls","#signed","#expressions"]
+teaches = ["#adapter"]
+expands = ["#structs"]
+utilizes = ["#expressions", "#structs", "#signed"]
+assesses = []
+
+[content]
+lesson = "lesson.md"
+hint = "hint.md"
+practice = "practice.md"
+solution = "solution.md"
+
+[exercise]
+source = "exercise.blood"
+tests = "exercise_tests.blood"
+starter = "starter.txt"
+inputs = []

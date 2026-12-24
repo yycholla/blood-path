@@ -1,0 +1,8 @@
+namespace lab
+
+// Collect the nonnegative readings in order, keeping
+// zeros and duplicates.
+pub fn clean(readings: [i64]) -> Vec<i64> {
+    // Your code here
+    []
+}

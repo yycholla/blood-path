@@ -1,0 +1,27 @@
+title = "Shared log"
+difficulty = "intermediate"
+estimated_minutes = 10
+type = "exercise"
+
+[knowledge]
+requires = ["#vectors", "#borrowing", "#cloning", "#conditions", "#signed", "#comparisons"]
+teaches = ["#mutable-borrows"]
+expands = ["#vectors", "#borrowing"]
+utilizes = ["#conditions", "#signed", "#comparisons", "#vectors"]
+assesses = []
+
+[content]
+lesson = "lesson.md"
+hint = "hint.md"
+solution = "solution.md"
+practice = "practice.md"
+
+[exercise]
+source = "exercise.blood"
+tests = "exercise_tests.blood"
+starter = "starter.txt"
+inputs = []
+function = "record"
+techniques = [
+    { kind = "call", target = "clone", count = 0, hint = "The caller already lent you the log for changes. Append to that list directly without calling clone." },
+]

@@ -1,0 +1,162 @@
+namespace tutor
+
+// Articulated capsule rig and material model adapted from site/Vacuum.ts
+// (anomalyco/blood, MIT, Copyright (c) 2026 Anomaly).
+@derive(Copy)
+priv enum Fabric { Cloth, Pack, Rubber, Helmet }
+
+@derive(Copy)
+priv struct Pose {
+    priv x: f32
+    priv y: f32
+    priv roll: f32
+    priv time: f32
+    priv wind: f32 = 0.0
+    priv tuck: f32 = 0.0
+    priv reach: f32 = 0.0
+    priv flash: f32 = 0.0
+    priv scale: f32 = 1.0
+}
+
+priv struct SuitRaster {
+    priv depth: Vec<f32>
+    priv light: Vec<f32>
+    priv cos: f32
+    priv sin: f32
+    priv ox: f32
+    priv oy: f32
+}
+
+// Rasterize only the bounding box of a segment, keeping its nearest
+// surface. The light is fixed in world space while the visor turns locally.
+priv fn segment(mut r: SuitRaster, ax: f32, ay: f32, bx: f32, by: f32, z: f32, radius: f32, material: Fabric) {
+    let x = r.ox+ax*r.cos-ay*r.sin
+    let y = r.oy+ay*r.cos+ax*r.sin
+    let dx = (bx-ax)*r.cos-(by-ay)*r.sin
+    let dy = (by-ay)*r.cos+(bx-ax)*r.sin
+    let len = std.num.max(0.001,std.f32.sqrt(dx*dx+dy*dy))
+    let left = std.num.max(0.0,x+std.num.min(0.0,dx)-radius).to_u64()
+    let top = std.num.max(0.0,y+std.num.min(0.0,dy)-radius).to_u64()
+    let right = std.num.min(80.0,x+std.num.max(0.0,dx)+radius+1.0).to_u64()
+    let bottom = std.num.min(80.0,y+std.num.max(0.0,dy)+radius+1.0).to_u64()
+    for j in top..bottom {
+        for i in left..right {
+            let u = i.to_f32()-x
+            let v = j.to_f32()-y
+            let along = (u*dx+v*dy)/len
+            let k = std.num.clamp(along/len,0.0,1.0)
+            let nx = (u-k*dx)/radius
+            let ny = (v-k*dy)/radius
+            let dd = 1.0-nx*nx-ny*ny
+            if dd <= 0.0 { continue }
+            let nz = std.f32.sqrt(dd)
+            let index = j*80+i
+            let seam = along*1.6+0.95*(nx-ny)+radius
+            let depth = z+radius*nz
+            let light = sun(nx,ny,nz)
+            if material is .Cloth {
+                depth += 0.22*std.f32.sin(seam)
+                light += 0.3*std.f32.cos(seam)*nz
+            }
+            if depth <= r.depth[index] { continue }
+            r.depth[index] = depth
+            let tone = 0.042+1.02*std.num.max(0.0,light+0.13)+0.16*nz+0.17*bell((nz-0.37)*4.0)
+            match material {
+                .Pack | .Rubber => tone *= 0.68
+                .Cloth => {}
+                .Helmet => {
+                    let a = nx*r.cos+ny*r.sin
+                    let b = ny*r.cos-nx*r.sin
+                    let visor = (a-0.1)*(a-0.1)/0.5625+(b-0.015)*(b-0.015)/0.325
+                    tone += 0.46*bell((nz-0.53)*3.5)+0.17*nz
+                    if visor < 1.0 {
+                        let glint = bell((nx+0.29)*6.0)*bell((ny+0.21)*9.0)
+                        tone = 0.014+0.21*bell((b+0.29+a*a*0.3)*7.0)+2.5*glint
+                    } else if visor < 1.17 { tone *= 0.65 }
+                }
+            }
+            r.light[index] = tone
+        }
+    }
+}
+
+priv fn articulate(mut r: SuitRaster, p: Pose) {
+    segment(mut r,-12.0,-11.0,-12.0,5.0,-5.0,6.4,.Pack)
+    segment(mut r,-15.0,-12.0,-15.0,4.0,-3.0,3.3,.Pack)
+    segment(mut r,0.0,-4.0,0.0,6.0,0.0,10.0,.Cloth)
+    segment(mut r,-6.0,-8.0,6.0,-8.0,6.0,3.1,.Pack)
+    segment(mut r,-2.0,-1.0,5.0,-1.0,9.0,4.0,.Pack)
+    segment(mut r,-4.0,6.0,6.0,6.0,8.0,1.8,.Rubber)
+    segment(mut r,1.0,-19.0,1.0,-19.0,2.0,12.4,.Helmet)
+    let t = p.time
+    for s in [-1.0f32,1.0] {
+        let wave = std.f32.sin(t*1.25+s)
+        let kick = 0.29+0.14*wave+0.37*p.wind*std.f32.sin(t*4.4+s)-0.24*p.tuck
+        let shin = kick-0.24+0.24*p.wind*std.f32.sin(t*4.0+s)
+        let swing = 0.78+0.16*wave+p.wind*(0.23+0.46*std.f32.sin(t*5.0+s))
+        let bend = swing+0.38*s+0.25*std.f32.sin(t*1.3-s)+p.wind*0.68*std.f32.cos(t*5.0+s)
+        swing += (0.58-swing)*p.tuck
+        bend += (-0.3-bend)*p.tuck
+        if s < 0.0 {
+            swing += (1.15-swing)*p.reach
+            bend += (1.78-bend)*p.reach
+        }
+        let knee = s*(5.0+10.0*std.f32.sin(kick))
+        let ky = 8.0+10.0*std.f32.cos(kick)
+        let foot = knee+8.0*s*std.f32.sin(shin)
+        let heel = ky+(8.0-4.0*p.tuck)*std.f32.cos(shin)
+        segment(mut r,s*5.0,8.0,knee,ky,0.0,5.35,.Cloth)
+        segment(mut r,knee,ky,foot,heel,1.0,4.7,.Cloth)
+        segment(mut r,foot,heel,foot+3.5,heel+1.0,3.0,4.5,.Rubber)
+        let elbow = s*(9.0+9.0*std.f32.sin(swing))
+        let ey = -5.0+9.0*std.f32.cos(swing)
+        let hand = elbow+s*9.0*std.f32.sin(bend)
+        let hy = ey+9.0*std.f32.cos(bend)
+        segment(mut r,s*9.0,-5.0,elbow,ey,-s*3.0,5.2,.Cloth)
+        segment(mut r,elbow,ey,hand,hy,1.0-s*2.0,4.5,.Cloth)
+        segment(mut r,hand,hy,hand+3.0*s*std.f32.sin(bend),hy+3.0*std.f32.cos(bend),4.0,3.85,.Rubber)
+    }
+}
+
+priv fn astronaut_pixels(p: Pose) -> Vec<u8> {
+    let left = p.x.to_u64()-40
+    let top = p.y.to_u64()-40
+    let r = SuitRaster { depth: Vec.filled<f32>(6400,-100.0), light: Vec.filled<f32>(6400,0.0),
+        cos: std.f32.cos(p.roll), sin: std.f32.sin(p.roll), ox: p.x-left.to_f32(), oy: p.y-top.to_f32() }
+    articulate(mut r,p)
+    let pixels = Vec.filled<u8>(6400*4,0)
+    for i in 0..6400 {
+        let z = r.depth[i]
+        if z < -90.0 { continue }
+        let shadow = if i >= 82 { smooth_unit((r.depth[i-82]-z-1.95)/3.0) } else { 0.0 }
+        let tone = halftone(left+i%80,top+i/80,r.light[i]*(1.0-0.53*shadow))
+        pixels[i*4] = tone
+        pixels[i*4+1] = tone
+        pixels[i*4+2] = tone
+        pixels[i*4+3] = 255
+    }
+    move pixels
+}
+
+priv fn actor(p: Player) -> Option<Pose> {
+    if !p.visible { return .None }
+    let t = scene_time(p)
+    let frame = p.demo.frames[p.index]
+    if p.demo.sky is .Winter { return .Some(winter_pose(t,frame.observed && frame.lit)) }
+    if p.demo.sky is .Lock { return .Some(crew(t,frame.lit)) }
+    if p.demo.cargo is .Crate {
+        let reach = 1.0-smooth_unit((step_phase(t,p.index)-0.56)*3.0)
+        return .Some(Pose { x: 315.0+(frame.count.to_f32()-1.0)*51.0+57.0-7.0*reach,
+            y: 103.0-delivery_lift(t,frame.count)+3.0*std.f32.sin(3.87851*t), time: t, roll: -0.28, reach })
+    }
+    .None
+}
+
+priv fn draw_crew<Msg>(mut v: ui.View<Msg>, z: f32, image: ui.ImageId, p: Pose) {
+    if image.is_none() { return }
+    let left = p.x.to_u64().to_f32()-40.0*p.scale
+    let top = p.y.to_u64().to_f32()-40.0*p.scale
+    v.col("suit",ui.Box { pad: ui.Insets { left: left*z, top: top*z } }) { mut v =>
+        v.image("astronaut",ui.Size { w: 80.0*z*p.scale, h: 80.0*z*p.scale },image)
+    }
+}

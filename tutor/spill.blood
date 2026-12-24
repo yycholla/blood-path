@@ -1,0 +1,258 @@
+namespace tutor
+
+// A pass spills blood down the workspace. The lesson bar underneath stays.
+// Cells are drawn two texels wide so the print grain survives scaling.
+priv const SPILL_W: u64 = 300
+priv const SPILL_H: u64 = 190
+priv const SPILL_END: u64 = 56
+priv const SPILL_DRY: f32 = 1.05
+
+@derive(Copy)
+priv struct Spill {
+    priv frame: u64 = SPILL_END
+    priv generation: u64 = 0
+    priv seed: u64 = 0
+}
+
+priv fn spilling(spill: Spill) -> bool { spill.frame < SPILL_END }
+
+priv fn spill_start(mut spill: Spill, seed: u64, mut cmds: ui.Cmds<Action>) {
+    spill = Spill { frame: 0, generation: spill.generation+1, seed }
+    cmds.after(std.time.millis(16),.SpillTick(spill.generation))
+}
+
+priv fn spill_stop(mut spill: Spill) {
+    spill.frame = SPILL_END
+    spill.generation += 1
+}
+
+priv fn spill_tick(mut spill: Spill, generation: u64, mut cmds: ui.Cmds<Action>) {
+    if generation != spill.generation || !spilling(spill) { return }
+    spill.frame += 1
+    if spilling(spill) { cmds.after(std.time.millis(30),.SpillTick(generation)) }
+}
+
+priv fn unit_noise(x: u64, y: u64, seed: u64) -> f32 { (print_noise(x,y,seed)%1000).to_f32()/1000.0 }
+
+// Coverage runs from zero at an edge to one along the middle of a drip.
+priv fn pour(mut field: Vec<f32>, cx: f32, top: f32, tip: f32, radius: f32) {
+    if tip <= top { return }
+    let last = std.num.min(SPILL_H,(tip+1.0).to_u64())
+    for y in 0..last {
+        let fy = y.to_f32()
+        if fy > tip { break }
+        let bulb = tip-radius
+        let swell = smooth_unit((fy-bulb+radius*5.0)/(radius*5.0))
+        let half = radius*(0.5+0.5*swell)+radius*2.2*std.f32.exp(-std.num.max(0.0,fy-top)/(radius*1.8))
+        if fy > bulb {
+            let k = (fy-bulb)/radius
+            half = radius*std.f32.sqrt(std.num.max(0.0,1.0-k*k))
+        }
+        if half < 0.4 { continue }
+        let from = std.num.max(0.0,cx-half).to_u64()
+        let to = std.num.min(SPILL_W,(std.num.max(0.0,cx+half)+1.0).to_u64())
+        for x in from..to {
+            let d = std.f32.abs(x.to_f32()-cx)/half
+            let at = y*SPILL_W+x
+            if d < 1.0 { field[at] = std.num.max(field[at],1.0-d) }
+        }
+    }
+}
+
+priv fn drop(mut field: Vec<f32>, cx: f32, cy: f32, radius: f32) {
+    if cy-radius >= SPILL_H.to_f32() || cx+radius < 0.0 { return }
+    let y0 = std.num.max(0.0,cy-radius).to_u64()
+    let y1 = std.num.min(SPILL_H,(std.num.max(0.0,cy+radius)+1.0).to_u64())
+    let x0 = std.num.max(0.0,cx-radius).to_u64()
+    let x1 = std.num.min(SPILL_W,(cx+radius+1.0).to_u64())
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let u = x.to_f32()-cx
+            // Falling drops stretch along their path.
+            let v = (y.to_f32()-cy)*0.72
+            let d = std.f32.sqrt(u*u+v*v)/radius
+            let at = y*SPILL_W+x
+            if d < 1.0 { field[at] = std.num.max(field[at],1.0-d) }
+        }
+    }
+}
+
+priv fn spill_field(frame: u64, seed: u64) -> Vec<f32> {
+    let field = Vec.filled<f32>(SPILL_W*SPILL_H,0.0)
+    let t = frame.to_f32()*0.03
+    let flood = smooth_unit(t/0.42)
+    let phase = seed.to_f32()*1.7
+    // An uneven sheet along the top edge.
+    for x in 0..SPILL_W {
+        let fx = x.to_f32()
+        let wave = std.f32.sin(fx*0.041+phase)+0.7*std.f32.sin(fx*0.097+phase*2.3)
+        let depth = flood*(11.0+3.2*wave)
+        for y in 0..std.num.min(SPILL_H,std.num.max(0.0,depth).to_u64()) {
+            field[y*SPILL_W+x] = std.num.min(1.0,(depth-y.to_f32())/9.0+0.12)
+        }
+    }
+    let count: u64 = 23
+    let pitch = SPILL_W.to_f32()/count.to_f32()
+    for j in 0..count {
+        let a = unit_noise(j,3,seed+17)
+        let b = unit_noise(j,11,seed+29)
+        let c = unit_noise(j,23,seed+41)
+        let cx = pitch*(j.to_f32()+0.2+0.6*a)
+        let radius = 1.9+3.4*b*b
+        // Heavy drips run further and faster.
+        let reach = 22.0+(SPILL_H.to_f32()-44.0)*c*c*(0.45+0.55*b)
+        let start = 0.12+0.34*a
+        let run = smooth_unit((t-start)/(0.55+0.3*c))
+        pour(mut field,cx,5.0*flood,8.0*flood+reach*run,radius)
+        let loose = t-start-0.5-0.3*c
+        if j%3 == 1 && loose > 0.0 {
+            drop(mut field,cx,8.0+reach+22.0*loose+320.0*loose*loose,radius*0.72)
+        }
+    }
+    move field
+}
+
+priv fn spill_pixels(frame: u64, seed: u64) -> Vec<u8> {
+    let field = spill_field(frame,seed)
+    let t = frame.to_f32()*0.03
+    let dry = smooth_unit((t-SPILL_DRY)/(SPILL_END.to_f32()*0.03-SPILL_DRY))
+    let row = Vec.with_capacity<u8>(SPILL_W*8)
+    let pixels = Vec.with_capacity<u8>(SPILL_W*SPILL_H*16)
+    for y in 0..SPILL_H {
+        row.clear()
+        for x in 0..SPILL_W {
+            let depth = field[y*SPILL_W+x]
+            let grain = print_noise(x,y,7)
+            // The sheet dries from the top down through the shared dot screen.
+            let left = std.num.clamp(1.0+0.6*y.to_f32()/SPILL_H.to_f32()-dry*1.75,0.0,1.0)
+            let wet = depth > 0.0 && (left >= 1.0 || halftone(x,y,left*left*0.9) > 110)
+            let rim = depth < 0.3
+            let ragged = depth < 0.12 && grain%5 == 0
+            // Wet light catches one side of each drip.
+            let side = x > 1 && depth > 0.38 && depth < 0.72 && field[y*SPILL_W+x-1] < depth && grain%3 != 0
+            let red: u8 = if side { 255 } else if rim { (148+grain%18).to_u8() } else { (218+grain%18).to_u8() }
+            let green: u8 = if side { 84 } else if rim { 4 } else { (12+grain%12).to_u8() }
+            let blue: u8 = if side { 108 } else if rim { 28 } else { (44+grain%14).to_u8() }
+            let alpha: u8 = if !wet || ragged { 0 } else { 255 }
+            for _ in 0..2 {
+                row.push(red)
+                row.push(green)
+                row.push(blue)
+                row.push(alpha)
+            }
+        }
+        for _ in 0..2 { for n in row { pixels.push(n) } }
+    }
+    move pixels
+}
+
+// The Next lesson stamp has the same worn ink, still dripping.
+priv const NEXT_W: u64 = 228
+priv const NEXT_H: u64 = 62
+priv const NEXT_INK: u64 = 42
+
+priv fn next_pixels(bright: bool) -> Vec<u8> {
+    let pixels = Vec.with_capacity<u8>(NEXT_W*NEXT_H*4)
+    for y in 0..NEXT_H {
+        for x in 0..NEXT_W {
+            // Two-point cells, matching the toolbar stamp's chipped edge.
+            let cx = x/2
+            let cy = y/2
+            let grain = print_noise(cx,cy,19)
+            let side = std.num.min(cx,NEXT_W/2-1-cx)
+            let cut = print_noise(cx/9,3,19)%2+print_noise(cx/3,5,22)%2
+            let ink = y < NEXT_INK && cy >= cut && side >= print_noise(cx/60,cy/3,19)%2
+            // Eight drips of fixed, uneven length.
+            let slot = cx/14
+            let mid = slot*14+4+print_noise(slot,9,31)%7
+            let reach = NEXT_INK/2+print_noise(slot,15,31)%(NEXT_H/2-NEXT_INK/2)
+            let off = if cx > mid { cx-mid } else { mid-cx }
+            let wide: u64 = if cy < NEXT_INK/2+1 { 2 } else { 1 }
+            let run = slot < 8 && y >= NEXT_INK && cy < reach && off <= wide
+            let red = if bright { 255 } else { 223+grain%15 }
+            pixels.push(red.to_u8())
+            pixels.push(if bright { 48 } else { (12+grain%12).to_u8() })
+            pixels.push(if bright { 74 } else { (48+grain%14).to_u8() })
+            pixels.push(if ink || run { 255 } else { 0 })
+        }
+    }
+    move pixels
+}
+
+priv const PASS_BAR: f32 = 78.0
+
+priv fn pass_bar(s: Desk, mut v: ui.View<Action>) {
+    let item = s.items[s.idx]
+    let last = s.idx+1 >= s.items.len()
+    let puzzle = advent_day(item.relative) > 0
+    v.row("passBar",ui.Box { h: .Fixed(PASS_BAR), pad: ui.Insets.xy(18.0,8.0), gap: 18.0, align: .Center, style: v.style(ui.Style { bg: .Some(paper()) }) }) { mut v =>
+        v.col("words",ui.Box { w: .Fill, gap: 5.0 }) { mut v =>
+            v.text("title",if puzzle { "PUZZLE SOLVED" } else if item.spec.r#type == "practice" { "PRACTICE PASSED" } else { "LESSON PASSED" },heading(mut v,18.0))
+            let note = if last { if puzzle { "That was the last puzzle." } else { "You reached the end of the course." } } else { "Up next  ·  ${s.items[s.idx+1].spec.title}" }
+            v.text_box("next",note,.Fill,.Hug,ink(mut v,13.0,grey(170)))
+        }
+        if !last { next_stamp(mut v,s.print,if puzzle { "NEXT PUZZLE" } else { "NEXT LESSON" },s.idx+1) }
+    }
+}
+
+priv fn next_stamp(mut v: ui.View<Action>, kit: PrintKit, title: str, target: u64) {
+    let size = ui.Size { w: NEXT_W.to_f32(), h: NEXT_H.to_f32() }
+    v.stack("advance",ui.Box { w: .Fixed(size.w), h: .Fixed(size.h) }) { mut v =>
+        let id = if v.hover_within(v.last_id()) { kit.nextBright } else { kit.next }
+        if id.is_none() {
+            v.rect("fill",ui.Box { w: .Fill, h: .Fixed(NEXT_INK.to_f32()), style: v.style(ui.Style { bg: .Some(accent()) }) })
+        } else { v.image("ink",size,id) }
+        v.row("label",ui.Box { w: .Fill, h: .Fixed(NEXT_INK.to_f32()), align: .Center, justify: .Center }) { mut v =>
+            v.text("text","$title  →",v.style(ui.Style { font: ui.Font.sized(18.0,ui.FACE_USER+1), color: .Some(grey(5)) }))
+        }
+    }
+    v.describe(0u8,title)
+    v.on_click(.Open(target))
+}
+
+// Drawn over the workspace without taking its clicks or keys.
+priv fn spill_view(s: Desk, left: f32, mut v: ui.View<Action>) {
+    if !spilling(s.spill) || s.spill_image.is_none() { return }
+    let pane = v.width()-left
+    let layer = v.style(ui.Style { overlay: true, blocks_input: false })
+    v.row("spill",ui.Box { w: .Fill, h: .Fill, style: layer }) { mut v =>
+        v.rect("guide",ui.Box { w: .Fixed(left), h: .Fixed(1.0), style: layer })
+        v.image_styled("blood",ui.Size { w: pane, h: pane*SPILL_H.to_f32()/SPILL_W.to_f32() },s.spill_image,layer)
+    }
+}
+
+test "a spill falls, dries completely and is reproducible" {
+    let count: Vec<u64> = []
+    for frame in [0u64,10,30,SPILL_END] {
+        let pixels = spill_pixels(frame,5)
+        assert pixels.len() == SPILL_W*SPILL_H*16
+        let n: u64 = 0
+        for i in 0..pixels.len()/4 { if pixels[i*4+3] > 0 { n += 1 } }
+        count.push(n)
+    }
+    assert count[0] == 0 && count[1] > 0
+    assert count[2] > count[1]*2
+    assert count[3] == 0
+    assert spill_pixels(20,5) == spill_pixels(20,5)
+    assert spill_pixels(20,5) != spill_pixels(20,6)
+}
+
+test "a new spill cancels the last one and stops scheduling when dry" {
+    let cmds = ui.Cmds.new<Action>()
+    let spill = Spill {}
+    assert !spilling(spill)
+    spill_start(mut spill,1,mut cmds)
+    let old = spill.generation
+    spill_start(mut spill,2,mut cmds)
+    spill_tick(mut spill,old,mut cmds)
+    assert spill.frame == 0
+    for _ in 0..SPILL_END+5 { spill_tick(mut spill,spill.generation,mut cmds) }
+    assert !spilling(spill) && spill.frame == SPILL_END
+}
+
+test "the next stamp keeps a solid face behind its label" {
+    let pixels = next_pixels(false)
+    assert pixels.len() == NEXT_W*NEXT_H*4
+    for x in 20..NEXT_W-20 { assert pixels[(NEXT_INK/2*NEXT_W+x)*4+3] == 255 }
+    assert pixels[3] == 0 || pixels[(NEXT_H-1)*NEXT_W*4+3] == 0
+}

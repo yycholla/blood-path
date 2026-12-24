@@ -1,0 +1,27 @@
+title = "Locate the first alarm"
+difficulty = "beginner"
+estimated_minutes = 12
+type = "practice"
+
+[knowledge]
+requires = ["#loops", "#slices", "#updates", "#counters", "#signed", "#conditions", "#early-return", "#options"]
+teaches = []
+expands = ["#early-return", "#counters", "#updates", "#options"]
+utilizes = ["#loops", "#slices", "#updates", "#counters", "#signed", "#conditions", "#early-return", "#options"]
+assesses = ["#early-return", "#counters", "#updates", "#options"]
+
+[content]
+lesson = "lesson.md"
+hint = "hint.md"
+practice = "practice.md"
+solution = "solution.md"
+
+[exercise]
+source = "exercise.blood"
+tests = "exercise_tests.blood"
+starter = "starter.txt"
+inputs = []
+function = "alarm"
+techniques = [
+    { kind = "loop_return", hint = "Return from inside the loop as soon as you find the first match." },
+]

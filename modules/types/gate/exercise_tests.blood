@@ -1,0 +1,11 @@
+namespace lab
+
+test "Launch clearance" {
+    assert clearance(0, true) == "go"
+    assert clearance(0, false) == "hold"
+    assert clearance(1, true) == "go"
+    assert clearance(5, false) == "hold"
+    assert clearance(-1, true) == "hold"
+    assert clearance(-1, false) == "hold"
+    assert clearance(1, false) == "hold"
+}

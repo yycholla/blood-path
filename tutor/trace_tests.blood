@@ -1,0 +1,312 @@
+namespace tutor
+
+test "every lesson has a drawable trace in each available mode" {
+    let lessons: Vec<str> = [
+        "start/value", "start/math", "start/check", "start/packs",
+        "basics/names", "basics/seconds", "basics/calls", "basics/shift", "basics/text", "basics/label", "basics/truth", "basics/battery",
+        "types/signed", "types/decimal", "types/logic", "types/debug", "types/ration", "types/gate", "types/ticket",
+        "collections/walk", "collections/peaks", "collections/clean", "collections/first", "collections/review", "collections/position", "collections/counterexample",
+        "models/rise", "models/badge", "models/link", "models/maybe",
+        "ownership/alert", "ownership/log", "ownership/seal", "ownership/review", "ownership/batch", "ownership/receipt",
+        "errors/channel", "errors/interval", "errors/review", "errors/forward", "errors/screen",
+        "patterns/strategy", "patterns/adapter", "patterns/review", "patterns/protocol", "patterns/state", "patterns/transfer", "patterns/survey",
+        "fieldwork/station", "fieldwork/sandbox", "fieldwork/lines", "fieldwork/aggregate", "fieldwork/report",
+    ]
+    for id in lessons {
+        for alternate in [false,true] {
+            let d = demo_for("modules/$id",alternate)
+            assert !d.frames.is_empty()
+            if alternate && d.modes.is_empty() { continue }
+            let live = preview_cases(id,alternate)
+            let driver = preview_driver(id,alternate,mut live)
+            assert !live.frames.is_empty() && driver.contains("std.json.encode(out)")
+            for sample in live.frames { assert !sample.code.is_empty() }
+            for i in 0..d.frames.len() {
+                let f = d.frames[i]
+                if d.sky is .Console {
+                    assert f.panel.names.len() == 3
+                    assert f.panel.values.len() == 3
+                }
+                let c = ui.canvas.Ctx.new(ui.Rect.new(0.0,0.0,630.0,220.0),0)
+                instruments(mut c,d,i,i.to_f32()*1.62+1.4)
+                if id == "start/value" {
+                    // Sensor tiles are images, with no count marks on the canvas.
+                    assert f.count == i && c.len() == 0
+                } else { assert c.len() > 0 && c.len() < 256 }
+            }
+        }
+    }
+}
+
+test "instrument readings match boundary, ownership and fieldwork examples" {
+    assert demo_for("basics/label",false).frames[1].result == "São #12"
+    assert demo_for("types/signed",false).frames[1].result == "7"
+    assert demo_for("types/decimal",false).frames[1].result == "0.25 L per team"
+    assert demo_for("types/ration",false).frames[1].result == "0.0 L per team"
+    assert demo_for("types/ration",true).frames[1].result == "1.0 L per team"
+    assert demo_for("models/rise",false).frames[3].result == "0"
+    assert demo_for("ownership/alert",false).frames[3].panel.values[0] == "Ada"
+    assert demo_for("ownership/seal",false).frames[3].panel.values[0] == "moved"
+    assert demo_for("ownership/batch",false).frames[4].result == "[7, 0, 2, 2]   added 3"
+    assert demo_for("errors/screen",true).frames[2].result == "count = 2"
+    assert demo_for("patterns/strategy",false).frames[1].result == "-2"
+    assert demo_for("patterns/review",true).frames[1].result == "-100 m"
+    assert demo_for("fieldwork/sandbox",false).frames[3].panel.values[1] == "absent"
+    assert demo_for("fieldwork/report",true).frames[4].result == "3 samples / 24 total"
+}
+
+test "live airlock follows incorrect clearance and holds the selected input" {
+    let d = preview_cases("types/gate",false)
+    assert !apply_preview("types/gate",mut d,["go"])
+    assert apply_preview("types/gate",mut d,["go","go","hold","hold","hold"])
+    assert d.frames[0].lit && !d.frames[2].lit
+    let p = Player { demo: move d, visible: true, playing: true, animate_once: true }
+    let cmds = ui.Cmds.new<Action>()
+    for _ in 0..DEMO_TICKS {
+        let g = p.generation
+        control(mut p,"types/gate",.Tick(g),mut cmds)
+    }
+    assert p.index == 0 && !p.playing && scene_time(p) > 7.0
+    control(mut p,"types/gate",.Seek(2),mut cmds)
+    assert !p.demo.frames[p.index].lit
+}
+
+test "live scanner responds to returned vectors, including repeated outputs" {
+    let d = preview_cases("collections/clean",false)
+    assert apply_preview("collections/clean",mut d,["[]","[2]","[2]","[2,2]","[]"])
+    assert !d.frames[0].lit && d.frames[1].lit && !d.frames[2].lit
+    assert d.frames[3].lit && d.frames[4].lit
+}
+
+test "capacity lights only the returned count against ten target slots" {
+    let path = "modules/start/check"
+    for n in [0u64,6,10,12,std.u64.MAX] {
+        let d = preview_cases(path,false)
+        assert apply_preview(path,mut d,["$n"])
+        assert d.frames[0].count == 2
+        let c = ui.canvas.Ctx.new(ui.Rect.new(0.0,0.0,630.0,220.0),0)
+        instruments(mut c,d,0,1.5)
+        assert c.len() == 2*std.num.min(10u64,n)
+        let note = preview_note(path,d.frames[0])
+        if n == 6 { assert note.contains("6 of 10") && note.contains("4 short") }
+        if n == 10 { assert note.contains("matches") }
+        if n == 12 { assert note.contains("2 over") }
+    }
+}
+
+test "named locals come from the executed stock expression, scoped to the exercise" {
+    provide { std.sys.Host, PreviewHost } {
+        defer PreviewHost.stop()
+        let path = "modules/basics/names"
+        let original = "namespace lab\npriv fn other() -> u64 { let boxes = 9; boxes }\npub fn stock() -> u64 {\n// let per_box = 9\nlet boxes = 1 + 2\nlet per_box = boxes + 2\nboxes * per_box + 1\n}"
+        let names: Vec<str> = []
+        let program = observe_source(path,original,mut names)
+        assert names == ["boxes","per_box"]
+        let d = preview_cases(path,false)
+        let driver = make_driver(path,false,mut d,true)
+        assert PreviewHost.start(std.bytes.of_str(program),std.bytes.of_str(driver)) != 0
+        let bytes = Vec.filled<u8>(32768,0)
+        let delay = std.sys.command("sleep")
+        delay.args = ["0.04"]
+        let n = for _ in 0..205 {
+            let _ = std.sys.Process.run_status(delay)?
+            let result = PreviewHost.poll(mut bytes.items.slice_mut(0,32768))
+            if result != 0 { break result }
+        } else { 0 }
+        assert n > 0
+        let raw = std.text.from_utf8_slice(bytes.view_of()[0..n.to_u64()]) ?? ""
+        let values = std.json.decode<Vec<str>>(raw) ?? []
+        assert apply_observations(path,mut d,names,values)
+        assert d.frames[0].has_boxes && d.frames[0].count == 3
+        assert d.frames[0].items == .Some(5)
+        assert d.frames[0].result == "16"
+    }
+}
+
+test "partial and missing bindings do not invent item counts" {
+    provide { PreviewHost } {
+        let path = "modules/basics/names"
+        let names: Vec<str> = []
+        let code = "namespace lab\npub fn stock() -> u64 {\n// let per_box = 9\nlet boxes = 2\nboxes\n}"
+        let _ = observe_source(path,code,mut names)
+        assert names == ["boxes"]
+        let d = preview_cases(path,false)
+        assert apply_observations(path,mut d,names,["2","[\"2\"]"])
+        assert d.frames[0].count == 2 && d.frames[0].items.is_none()
+        assert cargo_contents(.Stock,0) != cargo_contents(.Stock,1)
+        assert cargo_contents(.Stock,5) != cargo_contents(.Stock,6)
+        assert cargo_contents(.Stock,11) != cargo_contents(.Stock,12)
+        names.clear()
+        let plain = "namespace lab\npub fn stock() -> u64 { 18 }"
+        assert observe_source(path,plain,mut names) == plain && names.is_empty()
+        let bare = preview_cases(path,false)
+        assert apply_preview(path,mut bare,["18"])
+        assert bare.frames[0].count == 0 && preview_note(path,bare.frames[0]).contains("White marks")
+    }
+}
+
+test "threshold and accumulator are distinct from the final answers" {
+    let path = "modules/types/debug"
+    let d = preview_cases(path,false)
+    let values = Vec.filled<str>(7,"false")
+    for _ in 0..7 { values.push("[\"11\"]") }
+    assert apply_observations(path,mut d,["minimum"],values)
+    assert d.frames[3].threshold == .Some(11) && !d.frames[3].lit
+    let sum = preview_cases("collections/walk",false)
+    let totals: Vec<str> = ["0","0","0","0","0","[\"-2\"]","[\"-2\"]","[\"2\"]","[\"12\"]","[\"22\"]"]
+    assert apply_observations("collections/walk",mut sum,["total"],totals)
+    assert sum.frames[4].reading == .Some(22) && sum.frames[4].result == "0"
+}
+
+test "first steps distinguishes physical inventory from prepared and live counts" {
+    let bug = demo_for("start/math",false)
+    let fixed = demo_for("start/math",true)
+    assert bug.frames[0].counted == .Some(5) && fixed.frames[0].counted == .Some(5)
+    assert bug.frames[1].counted == .Some(10) && fixed.frames[1].counted == .Some(8)
+    assert bug.frames[1].count == 3 && fixed.frames[1].count == 3
+    assert demo_for("start/packs",false).frames[1].counted == .Some(10)
+    assert demo_for("start/packs",true).frames[1].counted == .Some(16)
+    for alt in [false,true] {
+        for f in demo_for("start/math",alt).frames { assert f.label != "4" }
+        for f in demo_for("start/check",alt).frames { assert f.label != "2" && f.count != 2 }
+        for f in demo_for("start/packs",alt).frames { assert f.label != "3" }
+    }
+    let ids = ["value","math","check","packs"]
+    let calls = ["sensors()","total()","capacity()","packs()"]
+    let goals = [3u64,14,10,20]
+    let tiles = [3u64,5,2,5]
+    for j in 0..ids.len() {
+        let path = "modules/start/${ids[j]}"
+        let d = preview_cases(path,false)
+        let driver = preview_driver(path,false,mut d)
+        assert d.frames.len() == 1 && d.frames[0].code == calls[j] && driver.contains(calls[j])
+        for n in [0u64,goals[j]-1,goals[j],goals[j]+1,std.u64.MAX] {
+            assert apply_preview(path,mut d,["$n"])
+            let f = d.frames[0]
+            assert f.counted == .Some(n) && f.result == "$n"
+            assert f.count == (if j == 0 { std.num.min(n,6u64) } else { tiles[j] })
+            let c = ui.canvas.Ctx.new(ui.Rect.new(0.0,0.0,630.0,220.0),0)
+            instruments(mut c,d,0,1.5)
+            if j == 1 || j == 3 {
+                assert c.len() == goals[j]+std.num.min(22u64,n)
+                if n == goals[j] { assert preview_note(path,f).contains("match") }
+                if n == std.u64.MAX { assert preview_note(path,f).contains("22") }
+            }
+        }
+        assert !apply_preview(path,mut d,["invalid"])
+    }
+}
+
+test "shift measures both inputs and preserves wrong and oversized returns" {
+    let d = preview_cases("basics/shift",false)
+    let driver = preview_driver("basics/shift",false,mut d)
+    assert driver.contains("shift(2, 5)") && driver.contains("shift(2, 0)")
+    let goals = [8u64,125,120,180,0]
+    let wrong = [5u64,125,125,181,std.u64.MAX]
+    assert apply_preview("basics/shift",mut d,["5","125","125","181","${std.u64.MAX}"])
+    for i in 0..goals.len() {
+        let sample = d.frames[i].duration ?? DurationSample { input: 99, legs: 1, returned: 0 }
+        assert requested(sample) == goals[i] && sample.returned == wrong[i]
+        assert d.frames[i].result == "${wrong[i]} min"
+        assert sweep_head(sample,0,1.0).fraction == goals[i].to_f32()/time_scale(sample).to_f32()
+    }
+}
+
+test "station signs expose whitespace and vary one input at a time" {
+    let d = preview_cases("basics/label",false)
+    let driver = preview_driver("basics/label",false,mut d)
+    assert driver.contains("label(\"Mesa\", 7)") && driver.contains("label(\"Mesa\", 12)")
+    assert apply_preview("basics/label",mut d,["Mesa #7","São#12","Mesa #7"])
+    assert d.frames[1].panel.values[2] == "São#12"
+    assert d.frames[2].panel.values[1] == "12" && d.frames[2].panel.values[2] == "Mesa·#7"
+    let sign = preview_cases("basics/text",false)
+    assert apply_preview("basics/text",mut sign,["Ridge "])
+    assert sign.frames[0].panel.values[1] == "Ridge·" && sign.frames[0].panel.values[2] == "no"
+}
+
+test "gauge heights follow actual returns even at a wrong boundary" {
+    let rack = preview_cases("basics/truth",false)
+    let power = preview_cases("basics/battery",false)
+    assert rack.frames[3].code == "full(8)" && rack.frames[3].lit
+    assert power.frames[3].code == "battery(20)" && !power.frames[3].lit
+    assert apply_preview("basics/truth",mut rack,["false","false","false","false","true","true","true"])
+    assert apply_preview("basics/battery",mut power,["low","low","low","low","ready","ready","ready"])
+    assert !rack.frames[3].lit && rack.frames[4].lit
+    assert power.frames[3].lit && !power.frames[4].lit
+}
+
+test "opening examples reserve exercise predictions and shifts share a scale" {
+    for f in demo_for("basics/names",false).frames { assert f.count != 3 }
+    for f in demo_for("basics/shift",false).frames {
+        assert f.label != "0, 8" && f.label != "2, 5" && f.label != "3, 0" && f.label != "2, 0"
+    }
+    assert demo_for("basics/truth",false).frames[3].code == "enough(4)"
+    assert demo_for("basics/battery",false).frames[3].code == "sign(4)"
+    let d = preview_cases("basics/shift",false)
+    assert apply_preview("basics/shift",mut d,["480","420","120","180","0"])
+    for f in d.frames {
+        let sample = f.duration ?? DurationSample { input: 0, legs: 1, returned: 0 }
+        assert time_scale(sample) == 480
+        assert preview_note("modules/basics/shift",f).contains("expanded")
+    }
+}
+
+test "later modules separate predictions from sample answers and use actual ticket text" {
+    assert !prediction_first("modules/basics/truth")
+    for name in ["types","collections","models","ownership","errors","patterns","fieldwork"] {
+        assert prediction_first("modules/$name/test")
+    }
+    let ticket = preview_cases("types/ticket",false)
+    let driver = preview_driver("types/ticket",false,mut ticket)
+    assert driver.contains("ticket(2, 0)") && driver.contains("ticket(0, 9)")
+    assert apply_preview("types/ticket",mut ticket,["360","Trip: 125 min","Trip: 125 min",""])
+    assert ticket.frames[0].panel.values[2] == "360"
+    assert ticket.frames[2].panel.values[1] == "0" && ticket.frames[2].result == "Trip: 125 min"
+    assert ticket.frames[3].panel.values[2] == "\"\""
+    for f in demo_for("collections/counterexample",false).frames { assert f.label != "10" }
+}
+
+test "radio distinguishes correct readings from plausible labels and fallbacks" {
+    let sensor = preview_cases("models/maybe",false)
+    assert apply_preview("models/maybe",mut sensor,["reading 0","reading 0","reading 8","missing","reading 9","reading -4"])
+    assert !sensor.frames[0].lit && sensor.frames[1].lit && !sensor.frames[2].lit && sensor.frames[5].lit
+    let delay = preview_cases("errors/review",false)
+    assert apply_preview("errors/review",mut delay,["30","30","1","7","9","10"])
+    assert !delay.frames[0].lit && !delay.frames[1].lit && delay.frames[2].lit
+}
+
+test "a bad conversion and a bad report remain visible in the shared panels" {
+    let adapter = preview_cases("patterns/adapter",false)
+    assert apply_preview("patterns/adapter",mut adapter,["3","-1","0"])
+    assert adapter.frames[0].panel.values == ["3 km","metres","3"]
+    let report = preview_cases("fieldwork/report",true)
+    assert apply_preview("fieldwork/report",mut report,["1 samples / 12 total","1 samples / 12 total","2 samples / 20 total","3 samples / 20 total","4 samples / 24 total"])
+    assert report.frames[1].panel.values[1] == "same"
+    assert report.frames[3].panel.values[1] == "changed"
+    assert report.frames[4].panel.values[2] == "4·/·24"
+}
+
+test "signed input captions, fallback reasons and ticket units survive formatting" {
+    let batch = demo_for("ownership/batch",false)
+    assert batch.frames[0].code == "Entry -1, limit 5"
+    assert batch.frames[1].code == "Entry 0, limit 5"
+    let delays = demo_for("errors/review",false)
+    assert delays.frames[0].result == "30 (parse failed)"
+    assert delays.frames[1].result == "30 (zero rejected)"
+    let ticket = preview_cases("types/ticket",false)
+    assert apply_preview("types/ticket",mut ticket,["Trip: 65 min","Trip: 125 min","Trip: 120 min","Trip: 9 min"])
+    assert ticket.frames[2].panel.values[2] == "Trip:·120·min"
+}
+
+test "file stages describe operations and counts use their own scale" {
+    let station = demo_for("fieldwork/station",false)
+    assert station.frames[0].code == "Path" && station.frames[1].code == "Read"
+    assert station.frames[2].code == "station(\"site\")"
+    assert demo_for("patterns/transfer",false).modes == ["Quiet","Ringing"]
+    assert demo_for("fieldwork/aggregate",false).count_meter
+    assert demo_for("patterns/survey",false).count_meter
+    assert !demo_for("collections/walk",false).count_meter
+    let d = preview_cases("ownership/batch",false)
+    assert apply_observations("ownership/batch",mut d,["added"],["[7]","0","[7,0]","1","[7,0,2]","2","[7,0,2,2]","3","[7,0,2,2]","3","[7,0,2,2]","3","[7,0,2,2]","3","[\"0\"]","[\"1\"]","[\"2\"]","[\"3\"]","[\"3\"]","[\"3\"]","[\"3\"]"])
+    assert d.frames[4].panel.values[2] == "3 / 4"
+}

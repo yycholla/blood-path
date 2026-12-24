@@ -1,0 +1,6 @@
+namespace lab
+
+pub fn can_enter(age: u64) -> bool {
+    // Your code here
+    age > 12
+}

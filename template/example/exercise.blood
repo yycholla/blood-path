@@ -1,0 +1,6 @@
+namespace lab
+
+pub fn double(n: u64) -> u64 {
+    // Your code here
+    n
+}

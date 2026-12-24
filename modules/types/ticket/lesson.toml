@@ -1,0 +1,28 @@
+title = "Repair the trip ticket"
+difficulty = "beginner"
+estimated_minutes = 12
+type = "practice"
+
+[knowledge]
+requires = ["#calls", "#expressions", "#integers", "#strings", "#bindings", "#interpolation", "#tests", "#debugging"]
+teaches = []
+expands = ["#calls", "#bindings", "#interpolation", "#debugging"]
+utilizes = ["#calls", "#expressions", "#integers", "#strings", "#bindings", "#interpolation", "#tests", "#debugging"]
+assesses = ["#calls", "#bindings", "#interpolation", "#debugging"]
+
+[content]
+lesson = "lesson.md"
+hint = "hint.md"
+practice = "practice.md"
+solution = "solution.md"
+
+[exercise]
+source = "exercise.blood"
+tests = "exercise_tests.blood"
+starter = "starter.txt"
+inputs = []
+function = "ticket"
+techniques = [
+    { kind = "binding", target = "total", hint = "Give the value a name with let total and use that name in the returned expression." },
+    { kind = "result_call", target = "minutes", hint = "Use the result of minutes in the answer you return. Call the supplied helper instead of repeating its calculation." },
+]

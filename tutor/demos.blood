@@ -1,0 +1,474 @@
+namespace tutor
+
+@derive(Copy)
+priv enum Sky { Console, Inventory, Clock, Gauge, Scanner, Stars, Lock, Radio, Winter }
+
+priv struct Frame {
+    priv counted: Option<u64> = .None
+    priv duration: Option<DurationSample> = .None
+    priv bindings: str = ""
+    priv has_boxes: bool = false
+    priv items: Option<u64> = .None
+    priv reading: Option<i64> = .None
+    priv threshold: Option<i64> = .None
+    priv minutes: Option<u64> = .None
+    priv observed: bool = false
+    priv expected: str = ""
+    priv panel: Panel = Panel {}
+    priv label: str
+    priv code: str
+    priv result: str
+    priv lit: bool = false
+    priv count: u64 = 0
+}
+
+priv struct Demo {
+    priv count_meter: bool = false
+    priv sky: Sky = .Inventory
+    priv cargo: Cargo = .Sensor
+    priv extra: u64 = 0
+    priv prompt: str = ""
+    priv modes: Vec<str> = []
+    priv frames: Vec<Frame> = []
+}
+
+priv fn sample(mut d: Demo, label: str, code: str, result: str, lit: bool, count: u64) {
+    d.frames.push(Frame { label: label.clone(), code: code.clone(), result: result.clone(), lit, count })
+}
+
+// Each frame is a snapshot after visiting one reading. Stop at the first return.
+priv fn sweep(id: str, alternate: bool) -> Demo {
+    let prompt = match id {
+        "collections/walk" => "Each star marks one reading. Start at zero and add each value, including negatives."
+        "collections/peaks" => "Count every reading above 4. Does 4 count? What happens when 10 appears twice?"
+        "collections/clean" => "Keep readings of zero or more in arrival order. Watch the last two readings."
+        "collections/review" => "Keep negative readings in order. Which negative value repeats in each set?"
+        "collections/first" => "Stop at the first positive reading. Try the second set to see what happens when none qualify."
+        "collections/position" => "Number the readings from 1. Which position triggers the first alarm above 9?"
+        "ownership/log" => "Your log already contains 7. Append each positive reading without losing the earlier entries."
+        "patterns/survey" => "Each star reports a distance in kilometres. Count distances from 0 through 2000 metres after conversion."
+        "fieldwork/aggregate" => "Track both the count and the sum. Only positive readings change either field."
+        _ => return Demo {}
+    }
+    let d = Demo { sky: .Stars, count_meter: id == "collections/peaks" || id == "patterns/survey" || id == "fieldwork/aggregate", prompt, modes: ["Set A","Set B"] }
+    if id == "collections/clean" || id == "collections/review" || id == "ownership/log" { d.sky = .Scanner }
+    let values: Vec<i64> = if alternate { [-3,0,-1,0,-3] } else { [-2,0,4,10,10] }
+    if id == "patterns/survey" && !alternate { values = [-1,0,1,2,3] }
+    if id == "collections/review" && !alternate { values = [-1,2,-1,0] }
+    let total: i64 = 0
+    let count: u64 = 0
+    let kept: Vec<str> = []
+    if id == "ownership/log" { kept.push("7") }
+    for i in 0..values.len() {
+        let n = values[i]
+        let hit = n > 0
+        let code = match id {
+            "collections/walk" => { hit = true; "Reading $n" }
+            "collections/peaks" => { hit = n > 4; "Reading $n, limit 4" }
+            "collections/clean" => { hit = n >= 0; "Reading $n" }
+            "collections/review" => { hit = n < 0; "Temperature $n" }
+            "collections/first" => "Reading $n"
+            "collections/position" => { hit = n > 9; "Position ${i+1}, reading $n" }
+            "ownership/log" => "record(mut log, $n)"
+            "fieldwork/aggregate" => "Reading $n"
+            "patterns/survey" => { hit = n >= 0 && n <= 2; "Distance $n km" }
+            _ => return Demo {}
+        }
+        if hit { total += n; count += 1; kept.push("$n") }
+        let list = std.text.join(kept,", ")
+        let result = match id {
+            "collections/walk" => "total = $total"
+            "collections/peaks" => "count = $count"
+            "patterns/survey" => "count = $count"
+            "fieldwork/aggregate" => "Stats { count: $count, total: $total }"
+            "collections/first" => if hit { ".Some($n)" } else if i+1 == values.len() { ".None" } else { "keep looking" }
+            "collections/position" => if hit { ".Some(${i+1})" } else if i+1 == values.len() { ".None" } else { "position = ${i+1}" }
+            _ => "[$list]"
+        }
+        sample(mut d,"$n",code,result,hit,0)
+        if hit && (id == "collections/first" || id == "collections/position") { break }
+    }
+    move d
+}
+
+priv fn demo_for(path: str, alt: bool) -> Demo {
+    let id = path.replace("modules/","")
+    // Revisit the article before asking for predictions about the exercise.
+    if id == "basics/truth" || id == "basics/battery" {
+        let sign = id == "basics/battery"
+        let d = Demo { sky: .Gauge, prompt: if sign { "Van example. Tall bars mean leave. Short bars mean board. Red marks the selected passenger count." } else { "Van example. Tall bars mean enough passengers. Red marks the selected count." } }
+        for n in 1..=7 {
+            let go = n >= 4
+            let out = if sign { if go { "leave" } else { "board" } } else { "$go" }
+            sample(mut d,"$n",if sign { "sign($n)" } else { "enough($n)" },out,go,0)
+        }
+        return move d
+    }
+    if id == "basics/shift" { return shift_demo(false) }
+    exercise_demo(path,alt)
+}
+
+priv fn exercise_demo(path: str, alt: bool) -> Demo {
+    let id = path.replace("modules/","")
+    let d = Demo {}
+    match id {
+        "start/value" => {
+            d.prompt = "Choose a number to see that many sensors. My code shows the number inside your function."
+            for n in 0..=5 { sample(mut d,"$n","$n",if n == 1 { "1 sensor" } else { "$n sensors" },false,n) }
+        }
+        "start/math" | "start/check" | "start/packs" => {
+            d.cargo = if id == "start/math" { .Crate } else if id == "start/check" { .Rack } else { .RedBox }
+            d.extra = if id == "start/math" { 1 } else if id == "start/check" { 0 } else { 2 }
+            d.prompt = match id {
+                "start/math" => "Choose crates. White marks count batteries. Red marks show the calculation. Compare one crate with two."
+                "start/check" => "Each rack has five slots. Lights move from rack to rack until the count or the space runs out."
+                _ => "Choose red boxes. Two blue boxes stay put. White marks count kits. Red marks show the calculation."
+            }
+            d.modes = ["Bug","Fixed"]
+            // Reserve the exercise order for My code.
+            let examples: Vec<u64> = match id {
+                "start/math" => [1,2,3]
+                "start/check" => [1,3,4]
+                _ => [1,2]
+            }
+            for n in examples {
+                if id == "start/math" {
+                    let count = if alt { n*3+2 } else { n*(3+2) }
+                    sample(mut d,"$n",if alt { "Loose pair counted once" } else { "$n * (3 + 2)" },"$count batteries   pictured ${n*3+2}",false,n+d.extra)
+                    d.frames[d.frames.len()-1].counted = .Some(count)
+                } else if id == "start/check" {
+                    let count = if alt { n*5 } else { n+5 }
+                    sample(mut d,"$n",if alt { "Count every slot" } else { "$n + 5" },"$count slots   expected ${n*5}",false,n+d.extra)
+                    d.frames[d.frames.len()-1].counted = .Some(count)
+                } else {
+                    let count = if alt { (n+2)*4 } else { n+2*4 }
+                    sample(mut d,"$n",if alt { "All boxes counted" } else { "$n + 2 * 4" },"$count kits   pictured ${(n+2)*4}",false,n+d.extra)
+                    d.frames[d.frames.len()-1].counted = .Some(count)
+                }
+            }
+        }
+        "basics/names" => {
+            d.cargo = .Stock
+            d.prompt = "The store has three boxes. Count six items in each box. Which two names would you multiply to get the stock?"
+            for n in [1u64,2,4] { sample(mut d,"$n","boxes = $n    per_box = 6","${n*6} items",false,n) }
+        }
+        "basics/seconds" => return time_demo(false)
+        "basics/calls" => return time_demo(true)
+        "basics/shift" => return shift_demo(true)
+        "types/ticket" => {
+            d.sky = .Console
+            d.modes = ["Bug","Fixed"]
+            d.prompt = "Compare a ticket with extra minutes and one without. Check the wording as well as the number."
+            for i in 0..4 {
+                let hours = [1u64,2,2,0][i]
+                let extra = [5u64,5,0,9][i]
+                let text = if alt { "Trip: ${hours*60+extra} min" } else { "${(hours+extra)*60}" }
+                trace(mut d,"$hours, $extra","ticket($hours, $extra)",text,Panel { kind: .Badge, names: ["HOURS","EXTRA MIN","TICKET"], values: ["$hours","$extra",text.clone()] })
+            }
+        }
+        "types/gate" => {
+            d.sky = .Lock
+            d.modes = ["Ready","Waiting"]
+            d.prompt = "Set the temperature to zero. Switch between Ready and Waiting. Which crew gets clearance to pass through the airlock?"
+            for n in [-2i64,-1,0,1,2] {
+                let go = !alt && n >= 0
+                sample(mut d,"$n","clearance($n, ${!alt})",if go { "go" } else { "hold" },go,0)
+            }
+        }
+        "types/logic" | "basics/truth" | "basics/battery" | "types/debug" | "collections/counterexample" | "errors/interval" | "errors/forward" => {
+            d.sky = .Gauge
+            d.prompt = match id {
+                "types/logic" => "Test the sample temperature at −2 and 5 degrees. Are both ends of the safe range included?"
+                "basics/truth" => "The rack holds eight kits. Try seven, eight and nine. Tall means full. Red marks the selection."
+                "basics/battery" => "The station reports low power below 20 percent. Tall means low. Red marks the selection."
+                "types/debug" => "The minimum age is 12. Compare ages 11, 12 and 13 to check the entry rule."
+                "collections/counterexample" => "Example range 2 through 6. Compare both checks. My code uses the exercise range 1 through 10."
+                "errors/interval" => "An interval of zero is invalid. Compare the failure with the value returned for one."
+                _ => "The helper rejects zero. The caller rejects intervals above 60. Which inputs reach the doubling step?"
+            }
+            if id == "collections/counterexample" { d.modes = ["Bug","Fixed"] }
+            for i in 0..7 {
+                let n = i.to_i64()
+                let op = ""
+                let ok = false
+                match id {
+                    "types/logic" => { n = [-3i64,-2,-1,0,4,5,6][i]; ok = n >= -2 && n <= 5; op = "safe($n)" }
+                    "basics/truth" => { n += 5; ok = n >= 8; op = "full($n)" }
+                    "basics/battery" => { n += 17; ok = n < 20; op = "battery($n)" }
+                    "types/debug" => { n += 9; ok = n >= 12; op = "can_enter($n)" }
+                    "collections/counterexample" => {
+                        n += 2
+                        ok = if alt { n <= 6 } else { n < 6 }
+                        op = "Example input $n"
+                    }
+                    "errors/interval" => { ok = n != 0; op = "interval($n)" }
+                    _ => { n = [0i64,1,2,30,59,60,61][i]; ok = n > 0 && n <= 60; op = "window($n)" }
+                }
+                let out = if id == "basics/battery" { if ok { "low" } else { "ready" } }
+                    else if id == "errors/forward" || id == "errors/interval" { if !ok { "fail std.Malformed" } else if id == "errors/forward" { "${n*2}" } else { "$n" } }
+                    else if id == "collections/counterexample" { "$ok   expected ${n <= 6}" }
+                    else { "$ok" }
+                sample(mut d,"$n",op,out,ok,0)
+            }
+        }
+        "patterns/state" | "patterns/transfer" => {
+            d.sky = .Radio
+            let alarm = id == "patterns/transfer"
+            d.prompt = if alarm { "Danger starts the alarm. Does a quiet reading switch it off?" } else { "A press toggles the beacon. Watch what happens when the button is released." }
+            d.modes = if alarm { ["Quiet","Ringing"] } else { ["Start off","Start on"] }
+            let on = alt
+            for signal in [false,true,false,true,false] {
+                let before = if alarm { if on { ".Ringing" } else { ".Quiet" } } else { if on { ".On" } else { ".Off" } }
+                if signal { on = alarm || !on }
+                let after = if alarm { if on { ".Ringing" } else { ".Quiet" } } else { if on { ".On" } else { ".Off" } }
+                let expr = if alarm { "next_alarm($before, $signal)" } else { "step($before, $signal)" }
+                sample(mut d,"$signal",expr,after,on,0)
+            }
+        }
+        "models/link" | "models/maybe" | "errors/channel" | "patterns/protocol" | "errors/review" => {
+            d.sky = .Radio
+            d.prompt = match id {
+                "models/link" => "Select ? for a lost link or a number for a live channel. What message describes each state?"
+                "models/maybe" => "Compare a missing reading (?) with a reading of zero. Which one carries a value?"
+                "errors/channel" => "Try ? as a channel number. When parsing fails, the receiver tunes to channel 7."
+                "errors/review" => "Try ? and 0 as delays. Both should use the default delay of 30. What happens with a positive value?"
+                _ => "The receiver accepts channels 1 through 9. Try a missing signal (?), zero and channel 10."
+            }
+            let inputs = if id == "models/maybe" { ["?","0","1","7","9","-4"] } else { ["?","0","1","7","9","10"] }
+            for text in inputs {
+                let valid = text != "?"
+                let input = "\"$text\""
+                if id == "models/maybe" {
+                    sample(mut d,text,if valid { ".Some($text)" } else { ".None" },if valid { "reading $text" } else { "missing" },valid,0)
+                } else if id == "errors/channel" || id == "errors/review" {
+                    let fallback = if id == "errors/channel" { "7" } else { "30" }
+                    let use = valid && (text != "0" || id == "errors/channel")
+                    let expr = if id == "errors/channel" { "channel($input)" } else { "delay($input)" }
+                    sample(mut d,text,expr,if use { text } else if valid { "$fallback (zero rejected)" } else { "$fallback (parse failed)" },use,0)
+                } else {
+                    let live = valid && (id == "models/link" || (text != "0" && text != "10"))
+                    let variant = if live { ".Live($text)" } else { ".Lost" }
+                    sample(mut d,text,if id == "models/link" { variant } else { "$input  →  $variant" },if live { "channel $text" } else { "offline" },live,0)
+                }
+            }
+        }
+        _ => {
+            let trace = lesson_trace(id,alt)
+            if !trace.frames.is_empty() { return move trace }
+            return sweep(id,alt)
+        }
+    }
+    move d
+}
+
+priv struct Player {
+    priv demo: Demo = Demo {}
+    priv visible: bool = false
+    priv alternate: bool = false
+    priv index: u64 = 0
+    priv clock: u64 = 0
+    priv playing: bool = false
+    priv animate_once: bool = false
+    priv generation: u64 = 0
+}
+
+// Each input lasts 1.62 seconds. Direct selection lands after the action
+// so the learner can inspect the outcome before playing the next input.
+priv const DEMO_TICKS: u64 = 60
+priv const DEMO_MS: u64 = 27
+
+priv fn scene_time(p: Player) -> f32 {
+    let t = p.clock.to_f32()*DEMO_MS.to_f32()/1000.0
+    if p.demo.cargo is .Crate && p.demo.frames[p.index].observed { return t+4.86 }
+    if p.demo.sky is .Lock && p.demo.frames[p.index].observed && p.demo.frames[p.index].lit {
+        return 3.24+4.55*step_phase(t,p.index)
+    }
+    t
+}
+
+@derive(Copy)
+priv enum Control { Toggle, Play, Seek(u64), Mode(bool), Tick(u64) }
+
+priv fn control(mut p: Player, path: str, move event: Control, mut cmds: ui.Cmds<Action>) {
+    let timed = !p.demo.frames.is_empty() && p.demo.frames[0].duration.is_some()
+    if !(event is .Tick(_)) && p.animate_once { p.animate_once = false; p.playing = false }
+    match event {
+        .Toggle => { p.visible = !p.visible
+            p.playing = false }
+        .Play => {
+            p.playing = !p.playing
+            if p.playing && p.index+1 == p.demo.frames.len() && (!timed || p.clock >= (p.index+1)*DEMO_TICKS) { p.index = 0; p.clock = 0 }
+            else if timed && p.playing && p.clock >= (p.index+1)*DEMO_TICKS { p.clock = p.index*DEMO_TICKS }
+        }
+        .Seek(i) => { p.index = i; p.playing = false; p.clock = i*DEMO_TICKS+DEMO_TICKS*4/5 }
+        .Mode(alt) => {
+            p.alternate = alt
+            p.demo = if p.demo.sky is .Winter { winter_reset(p.demo) } else { demo_for(path,alt) }
+            p.index = std.num.min(p.index,p.demo.frames.len()-1)
+            p.clock = p.index*DEMO_TICKS+p.clock%DEMO_TICKS
+        }
+        .Tick(g) => {
+            if g != p.generation || !p.playing { return }
+            p.clock += 1
+            if p.clock%DEMO_TICKS == 0 {
+                if p.animate_once { p.playing = false; p.animate_once = false } else if p.index+1 < p.demo.frames.len() { p.index += 1 } else { p.playing = false }
+            }
+        }
+    }
+    if timed && ((event is .Seek(_)) || (event is .Mode(_))) {
+        p.clock = p.index*DEMO_TICKS
+        p.playing = true
+        p.animate_once = true
+    }
+    p.generation += 1
+    if p.playing { cmds.after(std.time.millis(DEMO_MS.to_i64()),.Demo(.Tick(p.generation))) }
+}
+
+// Keep all painters in the original 630 × 220 coordinate system.
+// Reserve space for the readout and controls before fitting the scene.
+priv fn scene_scale(pane: f32, height: f32, d: Demo) -> f32 {
+    let reserve: f32 = 95.0
+    if d.frames.len() > 1 { reserve += 74.0 }
+    if d.sky is .Gauge { reserve += 26.0 }
+    let fit = std.num.min((pane-6.0)/630.0,(height-reserve)/220.0)
+    // Whole pixels per cell keep the winter grid even.
+    if d.sky is .Winter { return std.num.max(1.0,(fit*2.0).to_u64().to_f32()*0.5) }
+    std.num.max(0.8,fit)
+}
+
+priv fn prediction_first(path: str) -> bool {
+    advent_day(path) == 0 && !path.starts_with("modules/start/") && !path.starts_with("modules/basics/")
+}
+
+priv fn demo_view(s: Desk, pane: f32, height: f32, mut v: ui.View<Action>) {
+    let p = s.player
+    let d = p.demo
+    let f = d.frames[p.index]
+    let dim = ink(mut v,14.0,grey(180))
+    let plain = ink(mut v,16.0,grey(235))
+    let last = p.index+1 == d.frames.len()
+    let z = scene_scale(pane,height,d)
+    let size = ui.Size { w: 630.0*z, h: 220.0*z }
+    let width = std.num.max(630.0,size.w)
+    let slot: u64 = match d.sky { .Console | .Inventory | .Clock | .Gauge | .Winter => 0, .Stars => 1, .Lock => 2, .Radio => 3, .Scanner => 4 }
+    let live = s.preview.enabled
+    let pending = live && (!s.preview.message.is_empty() || !s.preview.error.is_empty())
+    let variants = d.modes.contains("Bug")
+    let path = s.items[s.idx].relative
+    let predict = !live && !s.preview.example && prediction_first(path)
+    v.row("demoBar",ui.Box { h: .Fixed(38.0), pad: ui.Insets.xy(14.0,0.0), gap: 10.0, align: .Center }) { mut v =>
+        v.text("toggle",if p.visible { "- DEMO" } else { "+ DEMO" },heading(mut v,18.0))
+        v.on_click(.Demo(.Toggle))
+        if p.visible {
+            v.space()
+            action(mut v,s.print,"live","My code",live,.Source(true))
+            if !variants { action(mut v,s.print,"example","Example",!live && !predict,.Source(false)) }
+            for i in 0..d.modes.len() {
+                let selected = (!predict || !variants) && (!variants || !live) && ((i == 1) == p.alternate)
+                action(mut v,s.print,"mode$i",if d.modes[i] == "Example" { "Sample" } else { d.modes[i] },selected,.Demo(.Mode(i == 1)))
+            }
+            v.space()
+            if !pending && !predict {
+                action(mut v,s.print,"play",if p.playing && !p.animate_once { "Pause" } else if last { "Replay" } else { "Play" },false,.Demo(.Play))
+            } else { v.rect("slot",ui.Box { w: .Fixed(60.0) }) }
+        }
+    }
+    if !p.visible { return }
+    v.scroll("demo",ui.Box { h: .Fixed(height), style: v.style(ui.Style { bg: .Some(grey(8)) }) }) { mut v =>
+        v.row("stage",ui.Box { justify: .Center }) { mut v =>
+            v.col("trace",ui.Box { w: .Fixed(width), gap: 7.0 }) { mut v =>
+                if predict {
+                    v.text("predict","PREDICT THE RESULT",heading(mut v,19.0))
+                    v.text_box("choice",if variants { "Choose Bug or Fixed to trace an example. Choose My code to run your answer." } else { "Choose Example to follow a worked case. Choose My code to run your answer." },.Fill,.Hug,dim)
+                    print_wire(mut v,s.print,"predictLine",size.w,false)
+                    let inputs: Vec<str> = []
+                    for sample in d.frames {
+                        let i = inputs.len()
+                        let input = if !sample.panel.rows.is_empty() { short_value(sample.panel.rows[i]) }
+                            else if path == "modules/patterns/review" { "${sample.label} and ${sample.panel.values[2]}" }
+                            else { sample.label.clone() }
+                        inputs.push(move input)
+                    }
+                    let title = if variants || d.modes.is_empty() { "Samples" } else { d.modes[0].clone() }
+                    let values = std.text.join(inputs,"    /    ")
+                    v.text("set",title,ink(mut v,15.0,accent()))
+                    v.text_box("values",values,.Fill,.Hug,plain)
+                } else if pending {
+                    if !s.preview.error.is_empty() {
+                        v.text("failed","Preview unavailable",ink(mut v,16.0,accent()))
+                        v.text_box("detail",s.preview.error,.Fill,.Hug,dim)
+                    } else { v.text("working",s.preview.message,plain) }
+                } else {
+                    if !f.bindings.is_empty() { v.text_box("bindings",f.bindings,.Fill,.Hug,ink(mut v,15.0,accent())) }
+                    if height < 390.0 { demo_result(f,mut v) }
+                    if !live { v.text_box("prompt",d.prompt,.Fill,.Hug,dim) }
+                    v.row("art",ui.Box { justify: .Center }) { mut v =>
+                        v.stack("sky",ui.Box { w: .Fixed(size.w), h: .Fixed(size.h) }) { mut v =>
+                            if d.sky is .Winter { if !s.winter.is_none() { v.image("plate",size,s.winter) } }
+                            else if slot < s.plates.len() { v.image("plate",size,s.plates[slot]) }
+                            let t = scene_time(p)
+                            if d.sky is .Inventory { cargo_view(mut v,z,s.cargo,d,f.count,t) }
+                            v.canvas("motion",size) { mut c, _ => instruments(mut c,d,p.index,t) }
+                            if d.sky is .Lock {
+                                let age = if f.lit { t-3.24 } else { 0.0 }
+                                v.canvas("pressure",size) { mut c, _ => particles(mut c,t,lift(age),lift(age-1.62),953) }
+                            }
+                            if f.duration is .Some(interval) { time_labels(mut v,z,s.print,interval,f.observed,step_phase(t,p.index)) }
+                            if d.sky is .Console { panel_labels(mut v,z,f.panel,s.casing) }
+                            if d.sky is .Scanner { scan_labels(mut v,z,f,step_phase(t,p.index)) }
+                            if actor(p) is .Some(pose) { draw_crew(mut v,z,s.suit,pose) }
+                        }
+                        v.on_drag { ev =>
+                            let i = (ev.ratio_x()*d.frames.len().to_f32()).to_u64()
+                            .Some(Action.Demo(.Seek(std.num.min(i,d.frames.len()-1))))
+                        }
+                    }
+                    if d.frames.len() > 1 {
+                        // Match sample centers to the artwork even when the
+                        // surrounding text needs more width than the scene.
+                        v.col("samples",ui.Box { gap: 7.0, pad: ui.Insets.xy((width-size.w)*0.5,0.0) }) { mut v =>
+                            sample_stars(mut v,s.print,d.frames.len(),p.index,size.w)
+                            v.row("values",ui.Box {}) { mut v =>
+                                for i in 0..d.frames.len() {
+                                    v.col("step$i",ui.Box { w: .Fixed(size.w/d.frames.len().to_f32()), align: .Center, gap: 6.0 }) { mut v =>
+                                        action(mut v,s.print,"value",d.frames[i].label,i == p.index,.Demo(.Seek(i)))
+                                    }
+                                }
+                            }
+                            if d.sky is .Gauge {
+                                v.row("states",ui.Box {}) { mut v =>
+                                    for i in 0..d.frames.len() {
+                                        v.col("state$i",ui.Box { w: .Fixed(size.w/7.0), align: .Center }) { mut v =>
+                                            let value = d.frames[i].result
+                                            let status = if value.starts_with("fail") { "fail" } else if value.contains("expected") { if d.frames[i].lit { "true" } else { "false" } } else { value }
+                                            v.text("truth",short_value(status),dim)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if height >= 390.0 { demo_result(f,mut v) }
+                    if live && ((d.sky is .Stars) || (d.sky is .Scanner) || (f.panel.kind is .Ledger)) {
+                        v.text_box("prefix",if s.items[s.idx].relative == "modules/ownership/log" { "Each call updates the same log, starting at [7]." } else { "Each step runs the function on a longer prefix of the input." },.Fill,.Hug,dim)
+                    }
+                    if live { v.text_box("note",preview_note(s.items[s.idx].relative,f),.Fill,.Hug,dim) }
+                }
+            }
+        }
+    }
+}
+
+priv fn demo_result(f: Frame, mut v: ui.View<Action>) {
+    let plain = ink(mut v,16.0,grey(235))
+    let dim = ink(mut v,14.0,grey(180))
+    let wide = f.code.len()+f.result.len() > 55
+    if wide { v.text_box("expr",f.code,.Fill,.Hug,plain) }
+    v.row("readout",ui.Box { gap: 12.0, align: .Center }) { mut v =>
+        if !wide { v.text("expr",f.code,plain) }
+        v.text("label","→",dim)
+        v.row("highlight",ui.Box { w: if f.result.len() > 45 { .Fill } else { .Hug }, pad: ui.Insets.xy(5.0,2.0), style: v.style(ui.Style { bg: .Some(accent()) }) }) { mut v =>
+            v.text_box("value",f.result,if f.result.len() > 45 { .Fill } else { .Hug },.Hug,ink(mut v,16.0,grey(6)))
+        }
+    }
+}

@@ -1,0 +1,23 @@
+title = "Words are values"
+difficulty = "beginner"
+estimated_minutes = 7
+type = "exercise"
+
+[knowledge]
+requires = ["#values","#functions"]
+teaches = ["#strings"]
+expands = ["#values"]
+utilizes = ["#values"]
+assesses = []
+
+[content]
+lesson = "lesson.md"
+hint = "hint.md"
+practice = "practice.md"
+solution = "solution.md"
+
+[exercise]
+source = "exercise.blood"
+tests = "exercise_tests.blood"
+starter = "starter.txt"
+inputs = []

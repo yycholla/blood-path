@@ -1,0 +1,9 @@
+namespace lab
+
+test "Borrow or own" {
+    let name = "Ada"
+    assert alert(name) == "Ada!"
+    assert name == "Ada"
+    assert alert("") == "!"
+    assert alert("North Bay!") == "North Bay!!"
+}

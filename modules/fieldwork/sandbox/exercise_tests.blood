@@ -1,0 +1,6 @@
+namespace lab
+
+test "Test a station in isolation" {
+    assert probe()? == "Ridge"
+    assert probe()? == "Ridge"
+}

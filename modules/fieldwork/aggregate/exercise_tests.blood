@@ -1,0 +1,12 @@
+namespace lab
+
+test "Summarize a batch" {
+    assert summarize([2, -1, 4]).total == 6
+    assert summarize([2, -1, 4]).count == 2
+    assert summarize([]).count == 0
+    assert summarize([]).total == 0
+    assert summarize([0, -5]).count == 0
+    assert summarize([4, 4, 0]).count == 2
+    assert summarize([4, 4, 0]).total == 8
+    assert summarize([0, -5]).total == 0
+}

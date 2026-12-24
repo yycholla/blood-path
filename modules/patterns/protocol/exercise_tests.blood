@@ -1,0 +1,12 @@
+namespace lab
+
+test "Decode a device message" {
+    assert decode(" 1 ") == "channel 1"
+    assert decode("9") == "channel 9"
+    assert decode("bad") == "offline"
+    assert decode("10") == "offline"
+    assert decode("0") == "offline"
+    assert decode(" 4 ") == "channel 4"
+    assert decode("   ") == "offline"
+    assert decode("-1") == "offline"
+}

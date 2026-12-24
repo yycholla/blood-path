@@ -1,0 +1,27 @@
+title = "A missing reading"
+difficulty = "beginner"
+estimated_minutes = 5
+type = "exercise"
+
+[knowledge]
+requires = ["#loops", "#slices", "#conditions"]
+teaches = ["#options", "#early-return"]
+expands = ["#conditions", "#loops"]
+utilizes = ["#loops", "#slices", "#conditions", "#comparisons", "#signed"]
+assesses = []
+
+[content]
+lesson = "lesson.md"
+hint = "hint.md"
+solution = "solution.md"
+practice = "practice.md"
+
+[exercise]
+source = "exercise.blood"
+tests = "exercise_tests.blood"
+starter = "starter.txt"
+inputs = []
+function = "first"
+techniques = [
+    { kind = "loop_return", hint = "Return from inside the loop as soon as you find the first match." },
+]

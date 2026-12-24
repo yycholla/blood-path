@@ -1,0 +1,38 @@
+namespace tutor
+
+test "collections articles trace changes, visits, withdrawals and early returns" {
+    provide { std.sys.Host } {
+        let root = std.sys.Env.var("BLOODPATH_COURSE") ?? ".."
+        let walk = article_snippets(root,"collections/walk",4)
+        let peaks = article_snippets(root,"collections/peaks",2)
+        let clean = article_snippets(root,"collections/clean",3)
+        let first = article_snippets(root,"collections/first",3)
+        for name in ["review","position","counterexample"] {
+            let _ = article_snippets(root,"collections/$name",0)
+        }
+        let misses = first[2].split("\n")
+        assert misses.len() == 2
+        let source: Vec<str> = [
+            "namespace article",
+            "priv fn original() -> i64 { ${walk[0]} }",
+            "priv fn manual() -> i64 {\n${walk[1]}\n}",
+            walk[2].clone(),
+            peaks[0].clone(),
+            "priv fn ledger() -> Vec<i64> {\n${clean[0]}\n}",
+            clean[1].clone(),
+            first[0].clone(),
+            "test \"collections predictions\" {",
+            "assert original() == 12 && manual() == 12",
+            "assert ${walk[3]} == 12 && closing([]) == 8",
+            "assert visits([3, -2, -2, 0]) == 2",
+            "assert ${peaks[1]} == 2 && visits([3, 0, -2, 0]) == 1",
+            "assert ledger() == [-2, -5]",
+            "assert ${clean[2]} == [-5, -2, -5]",
+            "assert withdrawals([3]).is_empty()",
+            "assert ${first[1]} == .Some(2) && shortage([0]) == .Some(0)",
+            "assert ${misses[0]} == .None && ${misses[1]} == .None",
+            "}",
+        ]
+        run_article(std.text.join(source,"\n"))?
+    }
+}

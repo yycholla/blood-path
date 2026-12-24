@@ -1,0 +1,27 @@
+title = "Radio states"
+difficulty = "beginner"
+estimated_minutes = 10
+type = "exercise"
+
+[knowledge]
+requires = ["#interpolation", "#options", "#strings", "#integers", "#structs"]
+teaches = ["#enums", "#pattern-matching"]
+expands = ["#interpolation", "#options"]
+utilizes = ["#strings", "#interpolation", "#integers"]
+assesses = []
+
+[content]
+lesson = "lesson.md"
+hint = "hint.md"
+solution = "solution.md"
+practice = "practice.md"
+
+[exercise]
+source = "exercise.blood"
+tests = "exercise_tests.blood"
+starter = "starter.txt"
+inputs = []
+function = "describe"
+techniques = [
+    { kind = "match", hint = "Use match to handle the different variants explicitly." },
+]

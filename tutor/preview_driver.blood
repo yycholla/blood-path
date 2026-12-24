@@ -1,0 +1,214 @@
+namespace tutor
+
+// Generate calls only from course data. Learner source is a separate file.
+// A vector of strings keeps failures, empty strings and multiline returns
+// distinct across the process boundary.
+priv fn quoted(s: str) -> str { std.json.encode(s) }
+
+priv fn single_case(id: str) -> bool {
+    id == "basics/names" || id == "basics/text" || id == "collections/counterexample"
+}
+
+priv fn preview_cases(path: str, alt: bool) -> Demo {
+    let id = path.replace("modules/","")
+    let d = exercise_demo(path,alt)
+    if d.modes.contains("Bug") {
+        d = demo_for(path,true)
+    }
+    if id.starts_with("start/") {
+        // Physical tiles include the loose pair or both blue boxes.
+        let count: u64 = match id {
+            "start/math" | "start/packs" => 5
+            "start/check" => 2
+            _ => 0
+        }
+        d.frames = [Frame { label: "Return", code: "", result: "", lit: false, count }]
+        d.prompt = "Edit the function body to change the returned count."
+    } else if single_case(id) {
+        let i: u64 = match id {
+            "collections/counterexample" => 4
+            _ => 2
+        }
+        let f = d.frames[i].clone()
+        f.label = "Return"
+        if id == "basics/names" { f.count = 0 }
+        d.frames = [move f]
+        d.prompt = "This function takes no arguments. Edit its body to change the return value."
+    }
+    if id == "collections/counterexample" {
+        d.sky = .Console
+        d.frames[0].panel = Panel { names: ["MIN","RETURNED","MAX"], values: ["1","","10"] }
+    }
+    if id == "fieldwork/station" || (id.starts_with("ownership/") && id != "ownership/batch" && id != "ownership/log") {
+        let f = d.frames[2].clone()
+        f.label = "Return"
+        if id == "fieldwork/station" {
+            f.panel.names = ["PATH","FILE CONTENTS","RETURNED"]
+            f.panel.values[2] = ""
+        } else {
+            f.panel = Panel { names: ["INPUT","CALL","RETURNED"], values: [d.frames[0].panel.values[0].clone(),"→",""] }
+        }
+        d.frames = [move f]
+    }
+    if id == "fieldwork/sandbox" {
+        let a = d.frames[2].clone()
+        let b = d.frames[5].clone()
+        d.frames = [move a,move b]
+    }
+    if id == "collections/first" || id == "collections/position" {
+        let all = demo_for("collections/walk",alt)
+        while d.frames.len() < all.frames.len() {
+            let j = d.frames.len()
+            d.frames.push(all.frames[j].clone())
+        }
+    }
+    move d
+}
+
+priv fn preview_call(id: str, d: Demo, alt: bool, i: u64, prefix: str) -> str {
+    let f = d.frames[i]
+    let n = f.label
+    let q = quoted(n)
+    let p = f.panel
+    match id {
+        "start/value" => "sensors()"
+        "start/math" => "total()"
+        "start/check" => "capacity()"
+        "start/packs" => "packs()"
+        "basics/names" => "stock()"
+        "basics/text" => "site()"
+        "basics/seconds" => "seconds($n)"
+        "basics/calls" => "round_trip($n)"
+        "basics/shift" => "shift($n)"
+        "basics/label" => "label(${quoted(p.values[0])}, ${p.values[1]})"
+        "basics/truth" => "full($n)"
+        "basics/battery" => "battery($n)"
+        "types/signed" => "change(${p.from.to_i64()}, ${p.to.to_i64()})"
+        "types/decimal" => "half($n)"
+        "types/logic" => "safe($n)"
+        "types/debug" => "can_enter($n)"
+        "types/ration" => "ration($n)"
+        "types/gate" => "clearance($n, ${!alt})"
+        "types/ticket" => "ticket($n)"
+        "collections/walk" => "sum($prefix)"
+        "collections/peaks" => "peaks($prefix, 4)"
+        "collections/clean" => "clean($prefix)"
+        "collections/first" => "first($prefix)"
+        "collections/review" => "cold($prefix)"
+        "collections/position" => "alarm($prefix)"
+        "collections/counterexample" => "counterexample()"
+        "models/rise" => "rise(Point { x: ${p.x1.to_i64()}, y: ${p.from.to_i64()} }, Point { x: ${p.x2.to_i64()}, y: ${p.to.to_i64()} })"
+        "models/badge" => "badge(Site { name: $q, code: ${p.values[1]} })"
+        "models/link" => if n == "?" { "describe(.Lost)" } else { "describe(.Live($n))" }
+        "models/maybe" => if n == "?" { "status(.None)" } else { "status(.Some($n))" }
+        "ownership/alert" => if alt { "alert(\"\")" } else { "alert(\"Ada\")" }
+        "ownership/log" => "record(mut log, $n)"
+        "ownership/seal" => if alt { "seal(\"\")" } else { "seal(\"sent\")" }
+        "ownership/review" => if alt { "note(\"Hill\", \"Check\")" } else { "note(\"Bay\", \"Fix\")" }
+        "ownership/receipt" => if alt { "receipt(\"Bay\", 0)" } else { "receipt(\"Hill\", 3)" }
+        "ownership/batch" => "append_valid(mut log, $prefix, .${d.modes[if alt { 1u64 } else { 0u64 }]})"
+        "errors/channel" => "channel($q)"
+        "errors/interval" => "interval($n)"
+        "errors/review" => "delay($q)"
+        "errors/forward" => "window($n)"
+        "errors/screen" => "accepted($prefix)"
+        "patterns/strategy" => f.code.clone()
+        "patterns/adapter" => "adapt(Legacy { km: ${n.replace(" km","")} }).metres"
+        "patterns/review" => {
+            let rule = if alt { "Difference" } else { "Combine" }
+            let km = n.replace(" km","")
+            let current = p.values[2].replace(" m","")
+            "choose(.$rule, Device { km: $km }, $current)"
+        }
+        "patterns/protocol" => "decode($q)"
+        "patterns/state" => "step(state, $n)"
+        "patterns/transfer" => "next_alarm(state, $n)"
+        "patterns/survey" => "accepted($prefix)"
+        "fieldwork/station" => if alt { "station(\"absent\")" } else { "station(\"site\")" }
+        "fieldwork/sandbox" => "probe()"
+        "fieldwork/lines" => "occupied($prefix)"
+        "fieldwork/aggregate" => "summarize($prefix)"
+        "fieldwork/report" => "report($prefix)"
+        _ => ""
+    }
+}
+
+priv fn preview_driver(path: str, alt: bool, mut d: Demo) -> str {
+    make_driver(path,alt,mut d,false)
+}
+
+priv fn make_driver(path: str, alt: bool, mut d: Demo, observe: bool) -> str {
+    let id = path.replace("modules/","")
+    let body = "namespace lab\n\npub fn main() fails { std.sys.IoError } {\nlet out: Vec<str> = []\n"
+    if id == "ownership/log" { body.push("let log: Vec<i64> = [7]\n") }
+    if id == "patterns/state" { body.push(if alt { "let state = Beacon.On\n" } else { "let state = Beacon.Off\n" }) }
+    if id == "patterns/transfer" { body.push(if alt { "let state = Alarm.Ringing\n" } else { "let state = Alarm.Quiet\n" }) }
+    let inputs: Vec<str> = []
+    for i in 0..d.frames.len() {
+        let rows = d.frames[i].panel.rows
+        let input = if rows.is_empty() { d.frames[i].label.clone() } else { rows[i].clone() }
+        inputs.push(move input)
+        let prefix = if id == "fieldwork/report" || id == "fieldwork/lines" { quoted(std.text.join(inputs,"\n")) }
+            else if id == "errors/screen" { std.json.encode(inputs) }
+            else { "[${std.text.join(inputs,", ")}]" }
+        let call = preview_call(id,d,alt,i,prefix)
+        d.frames[i].code = call.clone()
+        if i == 0 && (id == "patterns/state" || id == "patterns/transfer") {
+            let initial = if id == "patterns/state" { if alt { ".On" } else { ".Off" } } else if alt { ".Ringing" } else { ".Quiet" }
+            d.frames[i].code = call.replace("state",initial)
+        }
+        if observe {
+            body.push("let local$i: Vec<str> = []\n")
+            let comma = if id == "basics/names" { "" } else { ", " }
+            let offset = (call.find("(") ?? 0)+1
+            call = "${call[0..offset]}mut local$i$comma${call[offset..call.len()]}"
+        }
+        let expr = match id {
+            "basics/text" | "basics/label" | "basics/battery" | "types/gate" | "types/ticket" | "models/link" | "models/badge" | "models/maybe" | "ownership/alert" | "ownership/seal" | "ownership/review" | "patterns/protocol" | "fieldwork/report" => call.clone()
+            "collections/clean" | "collections/review" | "collections/first" | "collections/position" => "std.json.encode($call)"
+            "errors/forward" | "errors/interval" => {
+                body.push("let r$i: Option<u64> = try $call\n")
+                "if r$i is .Some(n) { std.text.show(n) } else { \"fail std.Malformed\" }"
+            }
+            "ownership/log" => {
+                body.push("$call\n")
+                "std.json.encode(log)"
+            }
+            "ownership/batch" => {
+                body.push("let log$i: Vec<i64> = [7]\nlet added$i = ${call.replace("mut log,","mut log$i,")}\n")
+                "std.json.encode(log$i)"
+            }
+            "ownership/receipt" => {
+                body.push("let r$i = $call\nlet fields$i: Vec<str> = [r$i.name.clone(), r$i.summary.clone()]\n")
+                "std.json.encode(fields$i)"
+            }
+            "patterns/state" => {
+                body.push("state = $call\n")
+                "if state is .On { \".On\" } else { \".Off\" }"
+            }
+            "patterns/transfer" => {
+                body.push("state = $call\n")
+                "if state is .Ringing { \".Ringing\" } else { \".Quiet\" }"
+            }
+            "fieldwork/station" => {
+                body.push("provide { std.sys.MemFs } {\nstd.sys.write_text(\"site\", \" Ridge\\n\")?\n")
+                call.clone()
+            }
+            "fieldwork/sandbox" => "probe()?"
+            "fieldwork/aggregate" => {
+                body.push("let s$i = $call\n")
+                "std.text.show(s$i.count)"
+            }
+            _ => "std.text.show($call)"
+        }
+        body.push("out.push($expr)\n")
+        if id == "fieldwork/station" { body.push("}\n") }
+        if id == "fieldwork/aggregate" { body.push("out.push(std.text.show(s$i.total))\n") }
+        if id == "ownership/batch" { body.push("out.push(std.text.show(added$i))\n") }
+    }
+    if observe {
+        for i in 0..d.frames.len() { body.push("out.push(std.json.encode(local$i))\n") }
+    }
+    body.push("provide { std.sys.Host } { std.sys.Stdio.write_out(std.json.encode(out))? }\n}\n")
+    move body
+}

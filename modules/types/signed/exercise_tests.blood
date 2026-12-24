@@ -1,0 +1,8 @@
+namespace lab
+
+test "Temperatures below zero" {
+    assert change(5, 2) == -3
+    assert change(-4, 3) == 7
+    assert change(-2, -2) == 0
+    assert change(2, -5) == -7
+}

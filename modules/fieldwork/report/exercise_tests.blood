@@ -1,0 +1,17 @@
+namespace lab
+
+test "Capstone · Field report" {
+    assert report("5\n 10\n0\nnoise") == "2 samples / 15 total"
+    assert report("") == "0 samples / 0 total"
+    assert report("  9  \n  \noops\n0") == "1 samples / 9 total"
+    assert report("noise\n-1\n0") == "0 samples / 0 total"
+    assert report("-2\n3\n3\n") == "2 samples / 6 total"
+    assert report("4 5\n6") == "1 samples / 6 total"
+}
+
+test "read the sample log" {
+    provide { std.sys.Host } {
+        let log = std.sys.Fs.read_text("input.txt")?
+        assert report(log) == "3 samples / 24 total"
+    }
+}

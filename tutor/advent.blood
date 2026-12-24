@@ -1,0 +1,330 @@
+namespace tutor
+
+// Advent of Code mode is a second course root in advent/. Each day is a
+// module and its two parts are lessons, so progress, the editor and the
+// demo panel are the ordinary ones. advent/sync does all network work.
+
+/// Day number for a lesson path such as modules/day07/part1, otherwise zero.
+priv fn advent_day(path: str) -> u64 {
+    let rest = std.text.strip_prefix(path,"modules/day") ?? return 0
+    std.num.parse_u64(rest.split("/")[0]) ?? 0
+}
+
+priv fn advent_label(path: str) -> Option<str> {
+    let day = advent_day(path)
+    if day == 0 { return .None }
+    .Some("DAY $day  ·  PART ${if path.ends_with("part2") { 2u64 } else { 1u64 }}")
+}
+
+@derive(std.Json)
+priv struct AdventCase { priv file: str, priv input: str, priv expected: str }
+
+priv fn winter_demo(path: str) -> Demo needs { std.sys.Fs } {
+    let d = Demo { sky: .Winter, prompt: "Each bulb is one example from the puzzle. Choose My code to light the ones your solve gets right." }
+    let cases = std.json.decode<Vec<AdventCase>>(read("$path/cases.json")) ?? []
+    for i in 0..cases.len() {
+        let input = cases[i].input
+        let text = input.trim()
+        let label = if text.len() <= 8 && !text.contains("\n") { text.clone() } else { "${i+1}" }
+        // rows keeps the full input for the driver. The call shows a short form.
+        d.frames.push(Frame { label: move label, code: "solve(${advent_short(text)})", result: cases[i].expected.clone(),
+            expected: cases[i].expected.clone(), panel: Panel { rows: [input.clone()] } })
+    }
+    move d
+}
+
+priv fn advent_short(text: str) -> str {
+    let lines = text.lines()
+    if lines.len() <= 1 && text.len() <= 24 { return quoted(text) }
+    if lines.len() <= 1 { return "${text.len()} characters" }
+    "${lines.len()} lines"
+}
+
+// Return every example to its published answer.
+priv fn winter_reset(from: Demo) -> Demo {
+    let d = from.clone()
+    for f in mut d.frames {
+        f.observed = false
+        f.lit = false
+        f.bindings = ""
+        f.result = f.expected.clone()
+    }
+    move d
+}
+
+priv fn winter_driver(d: Demo) -> str {
+    let body = "namespace lab\n\npub fn main() fails { std.sys.IoError } {\nlet out: Vec<str> = []\n"
+    for f in d.frames {
+        // A dollar sign would start interpolation in a Blood literal.
+        body.push("out.push(std.text.show(solve(${quoted(f.panel.rows[0]).replace("$","\\$")})))\n")
+    }
+    body.push("provide { std.sys.Host } { std.sys.Stdio.write_out(std.json.encode(out))? }\n}\n")
+    move body
+}
+
+priv fn winter_banner(s: Desk, mut v: ui.View<Action>, width: f32) {
+    if s.winter.is_none() { return }
+    let z = std.num.min(1.0,width/630.0)
+    v.row("winter",ui.Box {}) { mut v =>
+        v.stack("plate",ui.Box { w: .Fixed(630.0*z), h: .Fixed(220.0*z) }) { mut v =>
+            v.image("scene",ui.Size { w: 630.0*z, h: 220.0*z },s.winter)
+            if actor(s.player) is .Some(pose) { draw_crew(mut v,z,s.suit,pose) }
+        }
+    }
+}
+
+// Run the learner's program on their own input once the examples pass.
+priv fn advent_answer(path: str) -> str needs { std.sys.Process } {
+    let cmd = std.sys.command("blood")
+    cmd.cwd = path.clone()
+    cmd.args = ["run","--release"]
+    cmd.timeout_ns = 30000000000
+    let result = std.sys.Process.run_status(cmd) catch {
+        std.sys.IoError { .. } => return "\n\nYour puzzle input took longer than 30 seconds. Look for repeated work, or run blood run --release in the part folder."
+    }
+    if result.status != .Code(0) { return "\n\nThe examples pass, but your puzzle input failed.\n${result.stderr.trim()}" }
+    "\n\nYour puzzle answer: ${result.stdout.trim()}"
+}
+
+// ./learn advent 7 opens a day at its first unfinished part.
+priv fn advent_start(items: Vec<Lesson>, state: Progress, target: str, fallback: u64) -> u64 {
+    let day = std.num.parse_u64(target) ?? return fallback
+    let found: Option<u64> = .None
+    for i in 0..items.len() {
+        if advent_day(items[i].relative) != day { continue }
+        if found is .None { found = .Some(i) }
+        if !passed(state,items[i].relative) { return i }
+    }
+    found ?? fallback
+}
+
+priv struct SyncResult { priv code: i32, priv text: str }
+
+// The cookie travels in the child's environment, never in its arguments.
+priv fn run_sync(root: str, args: Vec<str>, cookie: str) -> SyncResult needs { std.sys.Process, std.sys.Env } {
+    let cmd = std.sys.command("$root/sync")
+    cmd.args = args.clone()
+    cmd.timeout_ns = 60000000000
+    if !cookie.is_empty() {
+        let env: Vec<str> = ["AOC_SESSION=$cookie"]
+        for name in ["PATH","HOME","XDG_CONFIG_HOME"] {
+            if std.sys.Env.var(name) is .Some(value) { env.push("$name=$value") }
+        }
+        cmd.env = .Some(move env)
+    }
+    let out = std.sys.Process.run_status(cmd) catch {
+        std.sys.IoError { .. } => return SyncResult { code: 1, text: "Could not run advent/sync. Check that Python 3 is installed." }
+    }
+    let code: i32 = match out.status { .Code(n) => n.to_i32(), _ => 1 }
+    SyncResult { code, text: if code == 0 { out.stdout.trim().clone() } else { out.stderr.trim().clone() } }
+}
+
+priv fn sync_day(mut s: Desk) needs { std.sys.Host, Grammar } {
+    let i = s.idx
+    let result = run_sync(s.root,["${advent_day(s.items[i].relative)}"],"")
+    if result.code == 3 { s.login = true; s.status = "Sign in"; return }
+    if result.code != 0 { s.status = "Sync failed"; s.output = move result.text; return }
+    load_lesson(mut s,i)
+    s.status = "Synced"
+    s.output = move result.text
+}
+
+// First entry. Ask for the session cookie once, then fetch the days.
+@derive(Copy)
+priv enum GateStage { Ask, Checking, Fetching, Ready }
+
+priv enum GateAction { Edit(ui.FieldChange), Submit, Browse, Step, Home }
+
+priv struct Gate {
+    priv root: str
+    priv print: PrintKit = PrintKit {}
+    priv scene: ui.ImageId = ui.ImageId.none()
+    priv suit: ui.ImageId = ui.ImageId.none()
+    priv field: ui.TextField = ui.TextField {}
+    priv stage: GateStage = .Ask
+    priv days: Vec<u64> = []
+    priv at: u64 = 0
+    priv note: str = ""
+    priv home: bool = false
+}
+
+priv fn gate_update(mut g: Gate, move msg: GateAction, move cmds: ui.Cmds<GateAction>) -> ui.Cmds<GateAction> needs { std.sys.Process, std.sys.Env } {
+    match move msg {
+        .Edit(change) => { let _ = g.field.apply_change(change); g.note = "" }
+        .Home => { g.home = true; cmds.quit() }
+        .Browse => {
+            let open = std.sys.command("xdg-open")
+            open.args = ["https://adventofcode.com/2026/auth/login"]
+            open.timeout_ns = 5000000000
+            let _ = std.sys.Process.run_status(open) catch { std.sys.IoError { .. } => { g.note = "Open adventofcode.com in your browser."; return move cmds } }
+        }
+        .Submit => {
+            if !(g.stage is .Ask) { return move cmds }
+            if g.field.value.trim().is_empty() { g.note = "Paste the cookie first."; return move cmds }
+            g.stage = .Checking
+            g.note = "Checking with Advent of Code…"
+            cmds.after(std.time.millis(30),.Step)
+        }
+        .Step => {
+            if g.stage is .Checking {
+                let result = run_sync(g.root,["--login"],g.field.value.trim())
+                if result.code != 0 { g.stage = .Ask; g.note = move result.text; return move cmds }
+                g.field.set("")
+                g.stage = .Fetching
+            }
+            if g.days.is_empty() {
+                let result = run_sync(g.root,["--list"],"")
+                for line in result.text.lines() { if result.code == 0 { g.days.push(std.num.parse_u64(line) ?? continue) } }
+                if g.days.is_empty() { g.stage = .Ask; g.note = if result.code == 0 { "No puzzles are out yet." } else { move result.text }; return move cmds }
+            } else if g.at < g.days.len() {
+                let result = run_sync(g.root,["${g.days[g.at]}"],"")
+                if result.code != 0 { g.stage = .Ask; g.days.clear(); g.at = 0; g.note = move result.text; return move cmds }
+                g.at += 1
+                g.note = move result.text
+            }
+            if g.at > 0 && g.at == g.days.len() { g.stage = .Ready; cmds.quit() } else { cmds.after(std.time.millis(30),.Step) }
+        }
+    }
+    move cmds
+}
+
+priv fn gate_ink(mut v: ui.View<GateAction>, size: f32, tone: ui.Color) -> ui.StyleId {
+    v.style(ui.Style { color: .Some(tone), font: ui.Font.sized(size,ui.FACE_USER) })
+}
+
+priv fn gate_view(g: Gate, mut v: ui.View<GateAction>) {
+    let body = gate_ink(mut v,15.0,grey(201))
+    let dim = gate_ink(mut v,13.0,grey(159))
+    let title = v.style(ui.Style { color: .Some(grey(239)), font: ui.Font.sized(32.0,ui.FACE_USER+1) })
+    v.row("gate",ui.Box { w: .Fill, h: .Fill, justify: .Center, align: .Center, style: v.style(ui.Style { bg: .Some(paper()) }) }) { mut v =>
+        v.col("card",ui.Box { w: .Fixed(630.0), h: .Hug, gap: 18.0 }) { mut v =>
+            // The steps come first when the window is short.
+            if v.height() >= 680.0 { v.stack("plate",ui.Box { w: .Fixed(630.0), h: .Fixed(220.0) }) { mut v =>
+                if !g.scene.is_none() { v.image("scene",ui.Size { w: 630.0, h: 220.0 },g.scene) }
+                draw_crew(mut v,1.0,g.suit,winter_pose(0.4,false))
+            } }
+            v.text("title","ADVENT OF CODE",title)
+            if (g.stage is .Fetching) || (g.stage is .Ready) {
+                v.text("lead","Setting up a workspace for each day.",body)
+                let done = if g.days.is_empty() { 0.0f32 } else { g.at.to_f32()/g.days.len().to_f32() }
+                print_meter(mut v,g.print,"meter",630.0,done,.Progress)
+                v.text("note",if g.note.is_empty() { "Finding released days…" } else { g.note },dim)
+            } else {
+                v.text_box("lead","Sign in once to bring your puzzles and inputs here.",.Fill,.Hug,body)
+                v.text_box("one","1  Sign in at adventofcode.com.",.Fill,.Hug,body)
+                v.text_box("two","2  Open the browser's developer tools (F12). Under Storage or Application, choose Cookies.",.Fill,.Hug,body)
+                v.text_box("three","3  Copy the value named session and paste it below.",.Fill,.Hug,body)
+                v.stack("entry",ui.Box { h: .Fixed(38.0), style: v.style(ui.Style { bg: .Some(grey(20)), border: .Some(grey(64)), border_w: 1.0 }) }) { mut v =>
+                    // Keep the cookie off the screen. Show its length instead.
+                    let hidden = v.style(ui.Style { color: .Some(ui.Color.srgb(0,0,0,0.0)), caret_ink: .Some(accent()), font: ui.Font.sized(15.0,ui.FACE_USER) })
+                    v.text_field("cookie","Session cookie",g.field,ui.FieldSpec { h: .Fixed(38.0), style: hidden }) { move change => .Edit(move change) }
+                    v.on_key(.Enter,ui.Mods {},.Submit)
+                    v.row("mask",ui.Box { h: .Fill, align: .Center, pad: ui.Insets.xy(12.0,0.0), style: v.style(ui.Style { blocks_input: false }) }) { mut v =>
+                        let size = g.field.value.trim().len()
+                        v.text("state",if size == 0 { "Paste session cookie" } else { "••••••••  $size characters" },if size == 0 { dim } else { body })
+                    }
+                }
+                v.row("actions",ui.Box { gap: 14.0, align: .Center }) { mut v =>
+                    print_stamp(mut v,g.print,"submit","Sign in",12.0)
+                    v.on_click(.Submit)
+                    v.text("browse","OPEN ADVENTOFCODE.COM",gate_ink(mut v,12.0,grey(204)))
+                    v.on_click(.Browse)
+                    v.space()
+                    v.text("home","← HOME",gate_ink(mut v,12.0,grey(204)))
+                    v.on_click(.Home)
+                }
+                v.text_box("note",if g.note.is_empty() { "Saved on this computer in ~/.config/adventofcode/session, readable only by you. It is sent only to adventofcode.com." } else { g.note },.Fill,.Hug,if g.note.is_empty() { dim } else { gate_ink(mut v,13.0,accent()) })
+            }
+        }
+    }
+}
+
+/// Where to go once sign-in ends. None when the window closed first.
+priv fn advent_gate(mut window: ui.Window, mut size: ui.Size, root: str, route: Route) -> Option<Route> needs { ui.WindowHost, std.sys.Host } {
+    let base = std.sys.Env.var("XDG_CONFIG_HOME") ?? "${std.sys.Env.var("HOME") ?? "."}/.config"
+    let known = std.sys.Fs.exists("$base/adventofcode/session") ?? false
+    let ready = std.sys.Fs.exists("$root/course.toml") ?? false
+    let ask = route.login || !known || route.target == "login"
+    if !ask && ready { return .Some(route.clone()) }
+    let gate = Gate { root: root.clone(), stage: if ask { .Ask } else { .Fetching } }
+    if route.login { gate.note = "Your login has expired. Paste a new cookie." }
+    gate.print = print_kit(mut window)
+    frost_kit(mut gate.print,mut window)
+    gate.scene = window.upload_image(winter_pixels(12),630,220)
+    gate.suit = window.upload_image(winter_suit(winter_pose(0.4,false)),80,80)
+    let _ = window.font(ui.FACE_USER,"$root/assets/openmono-kinky-400.ttf",0u8)
+    let _ = window.font(ui.FACE_USER+1,"$root/assets/openmono-cond-500.ttf",1u8)
+    let scene = ui.Scene.open<GateAction>(128,size.w,size.h)
+    if !ask { scene.later.push(ui.engine.Later<GateAction> { due_ns: 0, msg: .Step }) }
+    window.run_with(mut scene,mut gate,16,gate_view,gate_update)
+    size = ui.Size { w: scene.slab.v.width(), h: scene.slab.v.height() }
+    if gate.home { return .Some(Route {}) }
+    if gate.stage is .Ready { .Some(Route { login: false, ..route.clone() }) } else { .None }
+}
+
+// One window for the whole session. Moving between home, the course and Advent
+// swaps the workspace inside it.
+priv fn desktop_session() -> u8 needs { ui.WindowHost, std.sys.Host, Grammar, LanguageServer, PreviewHost } fails { std.sys.IoError, Invalid } {
+    let route = Route { mode: std.sys.Env.arg(0) ?? "", target: std.sys.Env.arg(1) ?? "" }
+    // Report a bad course or demo name before a window appears.
+    let ready: Option<Desk> = if route.mode == "advent" { .None } else { .Some(prepare(route)?) }
+    let window = ui.Window.open(1360.0, 860.0, "Bloodpath", .Dark, .Standard { min_w_pt: 960.0, min_h_pt: 580.0 })
+    if !window.is_open() { return 2 }
+    defer window.close()
+    // The window reports only changes in size, so each new page starts from the last one.
+    let size = ui.Size { w: 1360.0, h: 860.0 }
+    loop {
+        if route.mode == "advent" {
+            let root = std.path.parent(std.sys.Process.self_path()?) ?? "."
+            let .Some(next) = advent_gate(mut window,mut size,"$root/advent",route) else { return 0 }
+            route = next.clone()
+        }
+        let state = std.mem.replace(mut ready,.None) ?? prepare(route)?
+        let code = desktop(mut window,mut size,mut state,route.mode == "demo")?
+        if code != 0 { return code }
+        let .Some(next) = state.route else { return 0 }
+        route = next.clone()
+    }
+}
+
+test "advent paths name a day and part without matching lessons" {
+    assert advent_day("modules/day07/part1") == 7 && advent_day("modules/day12/part2") == 12
+    assert advent_day("modules/start/value") == 0 && advent_day("modules/days/x") == 0
+    assert advent_label("modules/day03/part2") == .Some("DAY 3  ·  PART 2")
+    assert advent_label("modules/start/value") is .None
+}
+
+test "advent bulbs light only for the published answer and reset" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("cases.json","[{\"file\":\"example.txt\",\"input\":\"ab\\n\",\"expected\":\"16\"},{\"file\":\"example2.txt\",\"input\":\"a\\nb\\nc\\n\",\"expected\":\"3\"}]")?
+        let d = winter_demo(".")
+        assert d.frames.len() == 2 && d.frames[0].label == "ab" && d.frames[1].code == "solve(3 lines)"
+        assert winter_driver(d).contains("solve(\"ab\\n\")")
+        assert apply_preview("modules/day01/part1",mut d,["16","4"])
+        assert d.frames[0].lit && !d.frames[1].lit && d.frames[1].result == "4"
+        let again = winter_reset(d)
+        assert !again.frames[0].observed && again.frames[1].result == "3"
+        for i in 0..2 {
+            let c = ui.canvas.Ctx.new(ui.Rect.new(0.0,0.0,630.0,220.0),0)
+            garland(mut c,d,i,1.0)
+            assert c.len() > 0 && c.len() < 256
+        }
+    }
+}
+
+test "sign in needs a cookie and hides it" {
+    provide { std.sys.Host } {
+        let g = Gate { root: "." }
+        let _ = gate_update(mut g,.Submit,ui.Cmds.new<GateAction>())
+        assert (g.stage is .Ask) && g.note == "Paste the cookie first."
+        g.field.set("53616c")
+        let _ = gate_update(mut g,.Submit,ui.Cmds.new<GateAction>())
+        assert g.stage is .Checking
+        let scene = ui.Scene.open<GateAction>(128,860.0,700.0)
+        let shell = ui.FakeShell {}
+        g.stage = .Ask
+        let _ = scene.step_with(g,mut shell,ui.OutlineText {},gate_view)
+        assert scene.rect_of(ui.key("gate").child("card").child("entry").child("cookie")) is .Some(_)
+        scene.close()
+    }
+}

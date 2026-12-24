@@ -1,0 +1,6 @@
+namespace lab
+
+test "double a count" {
+    assert double(0) == 0
+    assert double(5) == 10
+}

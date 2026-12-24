@@ -1,0 +1,3 @@
+title = "Ownership"
+description = "Decide who can change or keep a value."
+lessons = ["alert", "log", "seal", "review", "batch", "receipt"]

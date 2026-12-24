@@ -1,0 +1,23 @@
+title = "Rescue the cold samples"
+difficulty = "beginner"
+estimated_minutes = 10
+type = "practice"
+
+[knowledge]
+requires = ["#loops","#slices","#conditions","#signed","#vectors","#comparisons"]
+teaches = []
+expands = ["#loops","#slices","#conditions","#signed","#vectors","#comparisons"]
+utilizes = ["#loops", "#slices", "#conditions", "#comparisons", "#signed", "#vectors"]
+assesses = ["#loops", "#slices", "#conditions", "#signed", "#vectors"]
+
+[content]
+lesson = "lesson.md"
+hint = "hint.md"
+practice = "practice.md"
+solution = "solution.md"
+
+[exercise]
+source = "exercise.blood"
+tests = "exercise_tests.blood"
+starter = "starter.txt"
+inputs = []

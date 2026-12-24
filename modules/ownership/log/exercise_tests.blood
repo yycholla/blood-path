@@ -1,0 +1,12 @@
+namespace lab
+
+test "Shared log" {
+    let log: Vec<i64> = [3]
+    record(mut log, 8)
+    record(mut log, -2)
+    record(mut log, 0)
+    assert log == [3, 8]
+    record(mut log, 8)
+    record(mut log, 1)
+    assert log == [3, 8, 8, 1]
+}

@@ -1,0 +1,8 @@
+namespace lab
+
+// Count readings strictly above the limit. Include
+// repeated peaks.
+pub fn peaks(readings: [i64], limit: i64) -> u64 {
+    // Your code here
+    0
+}

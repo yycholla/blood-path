@@ -1,0 +1,92 @@
+namespace tutor
+
+priv const STARTER: str = "namespace lab\n\npub fn sensors() -> u64 {\n    // Your code here\n    0\n}\n"
+
+priv fn reset_fixture(path: str) -> Desk needs { std.sys.Host, Grammar } fails { std.sys.IoError, Invalid } {
+    std.sys.write_text("$path/package.blood","Package { name: \"lab\" }\n")?
+    std.sys.write_text("$path/exercise.blood",STARTER.replace("    0","    3"))?
+    std.sys.write_text("$path/starter.txt",STARTER)?
+    std.sys.write_text("$path/exercise_tests.blood","namespace lab\ntest \"count\" { assert sensors() == 3 }\n")?
+    std.sys.write_text("$path/lesson.md","Return three.")?
+    let spec = Spec { title: "First", difficulty: "beginner", estimated_minutes: 7, r#type: "exercise",
+        knowledge: Knowledge { r#requires: [], teaches: ["#values"], expands: [] },
+        content: Content { lesson: "lesson.md", hint: "hint.md", solution: "solution.md", practice: "practice.md" },
+        exercise: Exercise { source: "exercise.blood", tests: "exercise_tests.blood", inputs: [], starter: "starter.txt" } }
+    let item = Lesson { relative: "modules/unit/first", group: "Unit", description: "", path: path.clone(), spec: move spec }
+    let next = Lesson { relative: "modules/unit/second", ..item.clone() }
+    let s = Desk { root: path.clone(), items: [move item,move next], progress: load_progress(path)?, idx: 0 }
+    load_lesson(mut s,0)
+    s
+}
+
+test "reset restores the starter, keeps a copy and can be undone" {
+    provide { std.sys.Host, Grammar, LanguageServer, PreviewHost } {
+        let tmp = std.r#test.TempDir.new()?
+        defer tmp.close_quiet()
+        let path = tmp.path()
+        let file = "$path/exercise.blood"
+        let s = reset_fixture(path)?
+        let mine = source(s)
+        let w = ui.Scene.open<Action>(512,1360.0,860.0)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(s,mut sh,ui.OutlineText {},draw)
+        let tools = ui.key("desk").child("body").child("work").child("right").child("bar").child("tools")
+        w.input_with(mut s,.Activate { id: tools.child("reset") },draw,update)
+        assert source(s) == STARTER && read(file) == STARTER
+        assert read("$path/.progress/before-reset/unit-first.blood") == mine
+        let _ = w.step_with(s,mut sh,ui.OutlineText {},draw)
+        w.input_with(mut s,.Activate { id: tools.child("reset") },draw,update)
+        assert source(s) == mine && read(file) == mine
+        // An outside edit is never overwritten.
+        std.sys.write_text(file,"changed elsewhere")?
+        let _ = update(mut s,.Reset(false),ui.Cmds.new<Action>())
+        assert source(s) == mine && read(file) == "changed elsewhere" && s.status == "Conflict"
+        w.close()
+    }
+}
+
+test "a pass spills over the workspace, shows Next lesson and lets clicks through" {
+    provide { std.sys.Host, Grammar, LanguageServer, PreviewHost } {
+        let tmp = std.r#test.TempDir.new()?
+        defer tmp.close_quiet()
+        let s = reset_fixture(tmp.path())?
+        let right = ui.key("desk").child("body").child("work").child("right")
+        let w = ui.Scene.open<Action>(512,960.0,580.0)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(s,mut sh,ui.OutlineText {},draw)
+        assert w.rect_of(right.child("passBar")) is .None
+        let _ = update(mut s,.Run(true),ui.Cmds.new<Action>())
+        let _ = update(mut s,.Execute(true),ui.Cmds.new<Action>())
+        assert s.success && spilling(s.spill)
+        s.spill_image = ui.ImageId { raw: 1 }
+        w.invalidate()
+        let _ = w.step_with(s,mut sh,ui.OutlineText {},draw)
+        let spill = w.rect_of(ui.key("desk").child("body").child("spill").child("blood")) ?? ui.Rect.new(0.0,0.0,0.0,0.0)
+        assert spill.w > 500.0 && spill.h > 200.0
+        let button = w.rect_of(right.child("passBar").child("advance")) ?? ui.Rect.new(0.0,0.0,0.0,0.0)
+        assert button.w == NEXT_W.to_f32() && button.x+button.w <= 960.0 && button.y+button.h < 580.0
+        // Click the test tab through the falling blood.
+        let strip = right.child("bar").child("strip").child("files").child("tests")
+        let tab = w.rect_of(strip) ?? ui.Rect.new(0.0,0.0,0.0,0.0)
+        assert tab.w > 0.0 && tab.x > spill.x && tab.y >= spill.y && tab.y < spill.y+spill.h
+        w.input_with(mut s,.Down { x: tab.x+tab.w*0.5, y: tab.y+tab.h*0.5 },draw,update)
+        w.input_with(mut s,.Up { x: tab.x+tab.w*0.5, y: tab.y+tab.h*0.5 },draw,update)
+        assert s.tests
+        let _ = w.step_with(s,mut sh,ui.OutlineText {},draw)
+        w.input_with(mut s,.Activate { id: right.child("passBar").child("advance") },draw,update)
+        assert s.idx == 1 && !spilling(s.spill)
+        w.close()
+    }
+}
+
+test "every lesson has a marked starter that differs from its solution" {
+    provide { std.sys.Host } {
+        let root = std.sys.Env.var("BLOODPATH_COURSE") ?? ".."
+        for lesson in catalog(root,config<Course>("$root/course.toml")?)? {
+            let starter = read("${lesson.path}/${lesson.spec.exercise.starter}")
+            assert !lesson.spec.exercise.starter.is_empty() && starter.starts_with("namespace lab\n")
+            assert starter.split("// Your code here").len() == 2
+            assert starter != answer_text(read("${lesson.path}/${lesson.spec.content.solution}"))
+        }
+    }
+}

@@ -1,0 +1,122 @@
+namespace tutor
+
+@derive(std.Json)
+priv struct Technique {
+    priv kind: str
+    priv target: str = ""
+    priv count: i32 = -1
+    priv hint: str
+}
+
+priv fn validate_techniques(ex: Exercise, path: str) fails { Invalid } {
+    for rule in ex.techniques {
+        let named = match rule.kind {
+            "call" | "result_call" | "loop_call" | "provider" | "binding" | "result_number" => true
+            "match" | "loop_return" | "loop" | "result_interpolate" => false
+            _ => fail Invalid { message: "$path unknown technique ${rule.kind}" }
+        }
+        if ex.function.trim().is_empty() || rule.hint.trim().is_empty() || rule.count < -1 || named == rule.target.trim().is_empty() {
+            fail Invalid { message: "$path invalid technique ${rule.kind}. Check function, target, count and hint." }
+        }
+    }
+}
+
+priv fn technique_feedback(ex: Exercise, text: str) -> str needs { Grammar } {
+    for rule in ex.techniques {
+        let found = Grammar.count(std.bytes.of_str(text),std.bytes.of_str(ex.function),std.bytes.of_str(rule.kind),std.bytes.of_str(rule.target))
+        if found == -2 { return "Tests passed. Keep ${ex.function} in ${ex.source} so the tutor can check your technique." }
+        if found < 0 { return "Tests passed. Tree-sitter could not inspect ${ex.function}. Check the function syntax." }
+        if (rule.count < 0 && found == 0) || (rule.count >= 0 && found != rule.count) {
+            return "Tests passed. Revisit ${ex.function} before moving on.\n\n${rule.hint}"
+        }
+    }
+    ""
+}
+
+test "configured techniques accept the published solutions" {
+    provide { std.sys.Host, Grammar } {
+        let root = std.sys.Env.var("BLOODPATH_COURSE") ?? ".."
+        let course = config<Course>("$root/course.toml")?
+        let lessons = catalog(root,course)?
+        let checked: u64 = 0
+        for lesson in lessons {
+            let ex = lesson.spec.exercise
+            if ex.techniques.is_empty() { continue }
+            let md = read("${lesson.path}/${lesson.spec.content.solution}")
+            let chunks = md.split("```blood\n")
+            let source = chunks[1].split("\n```")
+            let advice = technique_feedback(ex,source[0])
+            if !advice.is_empty() { std.sys.Stdio.eprintln("${lesson.relative} $advice") }
+            assert advice.is_empty()
+            checked += 1
+        }
+        assert checked >= 20
+    }
+}
+
+test "techniques ignore decoys and allow equivalent expressions" {
+    provide { Grammar } {
+        let ex = Exercise { source: "exercise.blood", tests: "exercise_tests.blood", inputs: [], function: "trip",
+            techniques: [Technique { kind: "result_call", target: "seconds", hint: "Use the helper" }] }
+        let other = "namespace lab\npriv fn other() -> u64 { seconds(1) }\n"
+        for body in ["120", "let s = \"seconds(2)\"\n120", "let unused = seconds(2)\n120", "120 // seconds(2)"] {
+            assert technique_feedback(ex,"$other\npub fn trip() -> u64 {\n$body\n}").contains("Use the helper")
+        }
+        for body in ["seconds(2)", "let leg = seconds(1)\nlet both = leg * 2\nreturn both", "2 * seconds(1)"] {
+            assert technique_feedback(ex,"$other\npub fn trip() -> u64 {\n$body\n}").is_empty()
+        }
+        assert !technique_feedback(ex,other).is_empty()
+        assert !technique_feedback(ex,"pub fn trip() { seconds(").is_empty()
+    }
+}
+
+test "course rules reject shortcuts even when the result could pass" {
+    provide { std.sys.Host, Grammar } {
+        let root = std.sys.Env.var("BLOODPATH_COURSE") ?? ".."
+        let shortcuts = [
+            ["start/math","pub fn total() -> u64 { 14 }"],
+            ["start/packs","pub fn packs() -> u64 { 5 * 4 }"],
+            ["basics/names","pub fn stock() -> u64 { let boxes = 3; let per_box = 6; 18 }"],
+            ["basics/shift","pub fn shift(hours: u64, extra: u64) -> u64 { let base = hours * 60; base + extra }"],
+            ["patterns/review","pub fn choose(old: Device) -> i64 { adapt(old) + adapt(old) }"],
+            ["ownership/seal","pub fn seal(move message: str) -> str { let copy = message.clone(); copy.push(\".\"); copy }"],
+            ["fieldwork/sandbox","pub fn probe() -> str { \"Ridge\" }"],
+            ["fieldwork/aggregate","pub fn summarize(values: [i64]) -> u64 { for n in values { () }; for n in values { () }; 0 }"],
+        ]
+        for pair in shortcuts {
+            let spec = config<Spec>("$root/modules/${pair[0]}/lesson.toml")?
+            let advice = technique_feedback(spec.exercise,"namespace lab\n${pair[1]}")
+            assert advice.contains("Revisit")
+        }
+        let math = config<Spec>("$root/modules/start/math/lesson.toml")?
+        assert technique_feedback(math.exercise,"namespace lab\npub fn total() -> u64 { 2 + 3 * 4u64 }").is_empty()
+    }
+}
+
+test "lesson rules name the skipped technique and accept other valid answers" {
+    provide { std.sys.Host, Grammar } {
+        let root = std.sys.Env.var("BLOODPATH_COURSE") ?? ".."
+        let rejected = [
+            ["start/check","instead of copying the total","pub fn capacity() -> u64 { 10 }"],
+            ["start/check","instead of copying the total","pub fn capacity() -> u64 {\n// 2 * 5\nlet slots = 5\n10\n}"],
+            ["collections/clean","Call push inside the loop","pub fn clean(readings: [i64]) -> Vec<i64> { readings.to_vec().filter { r => r >= 0 } }"],
+            ["collections/peaks","update a counter","pub fn peaks(readings: [i64], limit: i64) -> u64 { readings.to_vec().filter { r => r > limit }.len() }"],
+            ["ownership/log","without calling clone","pub fn record(mut log: Vec<i64>, value: i64) {\nif value > 0 {\nlet copy = log.clone()\ncopy.push(value)\nlog = copy\n}\n}"],
+        ]
+        for item in rejected {
+            let spec = config<Spec>("$root/modules/${item[0]}/lesson.toml")?
+            assert technique_feedback(spec.exercise,"namespace lab\n${item[2]}").contains(item[1])
+        }
+        let accepted = [
+            ["start/check","pub fn capacity() -> u64 {\n// Your code here\nlet slots = 5\nslots + slots\n}"],
+            ["start/check","pub fn capacity() -> u64 { return 5u64 * 2 // both racks\n}"],
+            ["collections/clean","pub fn clean(readings: [i64]) -> Vec<i64> {\n// Your code here\nlet out: Vec<i64> = []\nlet i: u64 = 0\nwhile i < readings.len() {\nif readings[i] >= 0 { out.push(readings[i]) }\ni += 1\n}\nout\n}"],
+            ["collections/peaks","pub fn peaks(readings: [i64], limit: i64) -> u64 {\n// Your code here\nlet n: u64 = 0\nlet i: u64 = 0\nwhile i < readings.len() {\nif readings[i] > limit { n += 1 }\ni += 1\n}\nreturn n\n}"],
+            ["ownership/log","pub fn record(mut log: Vec<i64>, value: i64) {\n// Append without log.clone()\nif value <= 0 { return }\nlog.push(value)\n}"],
+        ]
+        for pair in accepted {
+            let spec = config<Spec>("$root/modules/${pair[0]}/lesson.toml")?
+            assert technique_feedback(spec.exercise,"namespace lab\n${pair[1]}").is_empty()
+        }
+    }
+}

@@ -1,0 +1,27 @@
+title = "Summarize a batch"
+difficulty = "intermediate"
+estimated_minutes = 7
+type = "exercise"
+
+[knowledge]
+requires = ["#loops", "#slices", "#counters", "#signed", "#structs", "#conditions"]
+teaches = ["#aggregation"]
+expands = ["#counters", "#structs"]
+utilizes = ["#loops", "#updates", "#slices", "#counters", "#conditions", "#comparisons", "#signed", "#structs", "#bindings"]
+assesses = []
+
+[content]
+lesson = "lesson.md"
+hint = "hint.md"
+practice = "practice.md"
+solution = "solution.md"
+
+[exercise]
+source = "exercise.blood"
+tests = "exercise_tests.blood"
+starter = "starter.txt"
+inputs = []
+function = "summarize"
+techniques = [
+    { kind = "loop", count = 1, hint = "Use one loop to update both summary fields in a single pass." },
+]

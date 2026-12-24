@@ -1,0 +1,23 @@
+title = "Measure a half"
+difficulty = "beginner"
+estimated_minutes = 7
+type = "exercise"
+
+[knowledge]
+requires = ["#functions","#expressions"]
+teaches = ["#decimals"]
+expands = ["#expressions"]
+utilizes = ["#expressions"]
+assesses = []
+
+[content]
+lesson = "lesson.md"
+hint = "hint.md"
+practice = "practice.md"
+solution = "solution.md"
+
+[exercise]
+source = "exercise.blood"
+tests = "exercise_tests.blood"
+starter = "starter.txt"
+inputs = []

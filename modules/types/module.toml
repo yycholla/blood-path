@@ -1,0 +1,3 @@
+title = "Types and debugging"
+description = "Choose types and test boundaries."
+lessons = ["signed", "decimal", "logic", "debug", "ration", "gate", "ticket"]

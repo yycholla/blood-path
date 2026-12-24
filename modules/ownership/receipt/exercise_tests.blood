@@ -1,0 +1,16 @@
+namespace lab
+
+test "Keep a copy of a receipt" {
+    let site = "Hill"
+    let result = receipt(site, 3)
+    assert result.name == "Hill"
+    assert result.summary == "Hill: 12"
+    assert site == "Hill"
+    assert receipt("Bay", 0).summary == "Bay: 0"
+    let depot = "North Bay"
+    let second = receipt(depot, 2)
+    depot.push(" East")
+    assert second.name == "North Bay"
+    assert second.summary == "North Bay: 8"
+    assert depot == "North Bay East"
+}

@@ -1,0 +1,11 @@
+namespace lab
+
+test "Repair the default" {
+    assert delay(" 5 ") == 5
+    assert delay("0") == 30
+    assert delay(" 0 ") == 30
+    assert delay("1") == 1
+    assert delay("45") == 45
+    assert delay("bad") == 30
+    assert delay("") == 30
+}

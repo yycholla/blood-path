@@ -1,0 +1,63 @@
+namespace tutor
+
+priv fn learned(items: [Lesson], state: Progress) -> Vec<str> {
+    let out: Vec<str> = []
+    for item in items {
+        for row in state.results {
+            if row.lesson == item.relative {
+                for tag in row.learned {
+                    if !out.contains(tag) { out.push(tag.clone()) }
+                }
+            }
+        }
+    }
+    out
+}
+
+priv fn missing(item: Lesson, known: Vec<str>) -> Vec<str> {
+    let gaps: Vec<str> = []
+    for tag in item.spec.knowledge.r#requires {
+        if !known.contains(tag) { gaps.push(tag.clone()) }
+    }
+    gaps
+}
+
+priv fn overview(items: [Lesson], i: u64, known: Vec<str>) -> str {
+    let item = items[i]
+    let s = ""
+    if item.spec.r#type == "practice" {
+        s.push("  Practice  ${std.text.join(item.spec.knowledge.expands, " ")}\n")
+    } else {
+        if !item.spec.knowledge.r#requires.is_empty() { s.push("  Requires  ${std.text.join(item.spec.knowledge.r#requires, " ")}\n") }
+        s.push("  Teaches   ${std.text.join(item.spec.knowledge.teaches, " ")}\n")
+        if !item.spec.knowledge.expands.is_empty() { s.push("  Expands   ${std.text.join(item.spec.knowledge.expands, " ")}\n") }
+    }
+    for tag in missing(item, known) {
+        let source = "no other lesson teaches this"
+        for j in 0..items.len() {
+            if j != i && items[j].spec.knowledge.teaches.contains(tag) {
+                source = "lesson ${j+1} · ${items[j].spec.title}"
+                break
+            }
+        }
+        s.push("\x1b[33m  ! Missing $tag → $source\x1b[0m\n")
+    }
+    s
+}
+
+priv fn lesson_page(items: [Lesson], i: u64, state: Progress) -> str needs { std.sys.Fs } {
+    let summary = overview(items, i, learned(items, state))
+    "$summary\n${read("${items[i].path}/${items[i].spec.content.lesson}").replace("**","")}"
+}
+
+priv fn recommend(items: [Lesson], state: Progress) -> u64 {
+    let known = learned(items, state)
+    let fallback = items.len()
+    for i in 0..items.len() {
+        if !passed(state, items[i].relative) {
+            if missing(items[i], known).is_empty() { return i }
+            if fallback == items.len() { fallback = i }
+        }
+    }
+    if fallback < items.len() { fallback } else { items.len() - 1 }
+}

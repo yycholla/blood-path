@@ -1,0 +1,4 @@
+title = "Bloodpath"
+language = "blood"
+version = "0.3.0"
+modules = ["start", "basics", "types", "collections", "models", "ownership", "errors", "patterns", "fieldwork"]

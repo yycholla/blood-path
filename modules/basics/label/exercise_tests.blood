@@ -1,0 +1,7 @@
+namespace lab
+
+test "Call signs" {
+    assert label("Mesa", 7) == "Mesa #7"
+    assert label("São", 12) == "São #12"
+    assert label("Mesa", 12) == "Mesa #12"
+}

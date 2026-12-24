@@ -1,0 +1,26 @@
+namespace tutor
+
+test "error articles distinguish valid zero, malformed text and propagated failures" {
+    provide { std.sys.Host } {
+        let root = std.sys.Env.var("BLOODPATH_COURSE") ?? ".."
+        let channel = article_snippets(root,"errors/channel",3)
+        let interval = article_snippets(root,"errors/interval",3)
+        for lesson in ["review","forward","screen"] {
+            let _ = article_snippets(root,"errors/$lesson",0)
+        }
+        let inputs = channel[2].split("\n")
+        assert inputs.len() == 3
+        let source: Vec<str> = [
+            "namespace article",
+            channel[0].clone(),channel[1].clone(),std.text.join(interval,"\n"),
+            "test \"predict\" {",
+            "assert copies(\"12\") == 12 && copies(\"two\") == 1",
+            "assert ${inputs[0]} == 12 && ${inputs[1]} == 1 && ${inputs[2]} == 0",
+            "assert door(3)? == 3 && (door(4) ?? 42) == 42",
+            "assert slip(2)? == \"Door 2\" && (slip(4) ?? \"failed\") == \"failed\"",
+            "assert display(2) == \"Door 2\" && display(4) == \"Ask the desk\"",
+            "}",
+        ]
+        run_article(std.text.join(source,"\n"))?
+    }
+}

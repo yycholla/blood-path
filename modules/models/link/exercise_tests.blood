@@ -1,0 +1,8 @@
+namespace lab
+
+test "Radio states" {
+    assert describe(.Lost) == "offline"
+    assert describe(.Live(0)) == "channel 0"
+    assert describe(.Live(42)) == "channel 42"
+    assert describe(.Live(7)) == "channel 7"
+}

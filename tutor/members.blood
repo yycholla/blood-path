@@ -1,0 +1,741 @@
+namespace tutor
+
+// Blood's language server reports no types for local values. Read them from
+// the declarations around the caret instead. An empty type means unknown, and
+// an unknown value offers nothing.
+
+priv struct World { priv text: str, priv at: u64 }
+priv struct Signature { priv generics: Vec<str> = [], priv params: Vec<str> = [], priv result: str = "" }
+
+priv const FUEL: u64 = 24
+
+// Comments become spaces and strings become runs of quotes. Offsets stay put.
+priv fn masked(syntax: Syntax) -> str {
+    let out = std.bytes.Bytes.with_capacity(syntax.text.len())
+    let literal: u8 = 34
+    for i in 0..syntax.text.len() {
+        let c = syntax.text.byte(i)
+        let kind = syntax.colors[i]
+        if kind == 4 && (i == 0 || syntax.colors[i-1] != 4) { literal = if c == 39 { 48 } else { 34 } }
+        out.push_byte(if c == 10 { c } else if kind == 2 { 32 } else if kind == 4 { literal } else if c >= 128 { 32 } else { c })
+    }
+    out.to_str() ?? ""
+}
+
+priv fn closer(c: u8) -> u8 {
+    match c { 40 => 41, 91 => 93, 123 => 125, 60 => 62, _ => 0 }
+}
+
+// The matching bracket, or the end of the text.
+priv fn closing(s: str, open: u64) -> u64 {
+    if open >= s.len() { return s.len() }
+    let a = s.byte(open)
+    let b = closer(a)
+    let depth: u64 = 0
+    for i in open..s.len() {
+        let c = s.byte(i)
+        if c == a { depth += 1 }
+        else if c == b && !(b == 62 && i > 0 && (s.byte(i-1) == 45 || s.byte(i-1) == 61)) {
+            depth -= 1
+            if depth == 0 { return i }
+        }
+    }
+    s.len()
+}
+
+// The first unnested use of a mark, or the end of the text.
+priv fn outer(s: str, mark: str, angles: bool) -> u64 {
+    let i: u64 = 0
+    let m = mark.len()
+    while i+m <= s.len() {
+        let hit = for j in 0..m { if s.byte(i+j) != mark.byte(j) { break false } } else { true }
+        if hit { return i }
+        let c = s.byte(i)
+        if c == 40 || c == 91 || c == 123 || (angles && c == 60) { i = closing(s,i) }
+        i += 1
+    }
+    s.len()
+}
+
+priv fn pieces(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let rest = s.clone()
+    while !rest.trim().is_empty() {
+        let end = outer(rest,",",true)
+        let part = rest[0..end].trim().clone()
+        if !part.is_empty() { out.push(move part) }
+        rest = if end < rest.len() { rest[end+1..rest.len()].clone() } else { "" }
+    }
+    out
+}
+
+priv fn name_end(s: str, from: u64) -> u64 {
+    let i = from
+    while i < s.len() && name_byte(s.byte(i)) { i += 1 }
+    i
+}
+
+priv fn ends_word(s: str, word: str) -> bool {
+    s.ends_with(word) && (s.len() == word.len() || !name_byte(s.byte(s.len()-word.len()-1)))
+}
+
+// Drop ownership words and the standard library prefix.
+priv fn plain(t: str) -> str {
+    let s = t.trim().clone()
+    loop {
+        let cut: u64 = if s.starts_with("view ") || s.starts_with("move ") { 5 } else if s.starts_with("mut ") || s.starts_with("std.") { 4 } else { 0 }
+        if cut == 0 { break }
+        s = s[cut..s.len()].trim().clone()
+    }
+    s
+}
+
+priv fn base_of(t: str) -> str {
+    let s = plain(t)
+    if s.starts_with("[") { return "[]" }
+    s[0..s.find("<") ?? s.len()].trim().clone()
+}
+
+priv fn args_of(t: str) -> Vec<str> {
+    let s = plain(t)
+    if s.starts_with("[") { return [s[1..std.num.max(1,closing(s,0))].trim().clone()] }
+    let open = s.find("<") ?? return []
+    pieces(s[open+1..std.num.max(open+1,closing(s,open))])
+}
+
+priv fn first_arg(t: str) -> str {
+    let args = args_of(t)
+    if args.is_empty() { "" } else { plain(args[0]) }
+}
+
+// What a loop, a closure or an index sees.
+priv fn element(t: str) -> str {
+    let base = base_of(t)
+    if one_of("Vec [] Set Range Option VecDeque BTreeSet",base) { first_arg(t) } else { "" }
+}
+
+// Put known types in place of generic names.
+priv fn filled(t: str, names: [str], types: [str]) -> str {
+    let out = ""
+    let i: u64 = 0
+    while i < t.len() {
+        if !name_byte(t.byte(i)) {
+            let j = i
+            while j < t.len() && !name_byte(t.byte(j)) { j += 1 }
+            out.push(t[i..j])
+            i = j
+            continue
+        }
+        let end = name_end(t,i)
+        let word = t[i..end]
+        let known = for n in 0..names.len() { if names[n] == word && !types[n].is_empty() { break types[n].clone() } } else { word.clone() }
+        out.push(known)
+        i = end
+    }
+    out
+}
+
+priv fn unify(want: str, have: str, names: [str], mut types: Vec<str>, fuel: u64) {
+    if fuel == 0 || have.is_empty() { return }
+    let w = plain(want)
+    for n in 0..names.len() {
+        if names[n] == w {
+            if types[n].is_empty() { types[n] = plain(have) }
+            return
+        }
+    }
+    let a = args_of(w)
+    let b = args_of(have)
+    for i in 0..std.num.min(a.len(),b.len()) { unify(a[i],b[i],names,mut types,fuel-1) }
+}
+
+// Reads from just after a function's name.
+priv fn signature(s: str) -> Signature {
+    let rest = s.trim().clone()
+    let generics: Vec<str> = []
+    if rest.starts_with("<") {
+        let end = closing(rest,0)
+        if end >= rest.len() { return Signature {} }
+        for part in pieces(rest[1..end]) { generics.push(part[0..part.find(":") ?? part.len()].trim().clone()) }
+        rest = rest[end+1..rest.len()].trim().clone()
+    }
+    if !rest.starts_with("(") { return Signature {} }
+    let end = closing(rest,0)
+    if end >= rest.len() { return Signature {} }
+    let params = pieces(rest[1..end])
+    let tail = rest[end+1..rest.len()].trim()
+    if !tail.starts_with("->") { return Signature { generics: move generics, params: move params } }
+    let result = tail[2..tail.len()].trim().clone()
+    for mark in ["{","\n"," fails"," needs"," from"," where"," requires"," ensures"," ="] {
+        result = result[0..outer(result,mark,true)].trim().clone()
+    }
+    Signature { generics: move generics, params: move params, result: move result }
+}
+
+priv fn param_type(p: str) -> str {
+    let colon = outer(p,":",true)
+    if colon >= p.len() { return "" }
+    let t = p[colon+1..p.len()]
+    t[0..outer(t," =",true)].trim().clone()
+}
+
+// The offset after "word name", when the source declares it.
+priv fn declared(text: str, word: str, name: str) -> Option<u64> {
+    if name.is_empty() { return .None }
+    let mark = "$word $name"
+    let from: u64 = 0
+    loop {
+        let i = text.find_from(mark,from) ?? return .None
+        let end = i+mark.len()
+        let open = i == 0 || !name_byte(text.byte(i-1))
+        if open && (end == text.len() || (!name_byte(text.byte(end)) && text.byte(end) != 46)) { return .Some(end) }
+        from = end
+    }
+}
+
+// The text inside a declaration's braces.
+priv fn body_of(text: str, word: str, name: str) -> str {
+    let from = declared(text,word,name) ?? return ""
+    let open = text.find_from("{",from) ?? return ""
+    // Stop at a declaration that has no body yet.
+    if text[from..open].contains("\n") { return "" }
+    text[open+1..std.num.max(open+1,closing(text,open))].clone()
+}
+
+// Fields may be separated by commas or lines.
+priv fn field_list(body: str) -> Vec<(str,str)> {
+    let out: Vec<(str,str)> = []
+    for part in pieces(body) {
+        for line in part.split("\n") {
+            let decl = line.trim()
+            let colon = decl.find(":") ?? continue
+            let head = decl[0..colon].trim()
+            let start = head.len()
+            while start > 0 && name_byte(head.byte(start-1)) { start -= 1 }
+            if start < head.len() { out.push((head[start..head.len()].clone(),param_type(decl))) }
+        }
+    }
+    out
+}
+
+priv fn field_type(text: str, t: str, name: str) -> str {
+    for (field,kind) in field_list(body_of(text,"struct",base_of(t))) { if field == name { return kind.clone() } }
+    ""
+}
+
+priv fn payload(text: str, t: str, variant: str, n: u64, field: str) -> str {
+    let base = base_of(t)
+    let args = args_of(t)
+    if one_of("Some Ok",variant) && one_of("Option Result",base) { return if args.len() > 0 { args[0].clone() } else { "" } }
+    if variant == "Err" && base == "Result" { return if args.len() > 1 { args[1].clone() } else { "" } }
+    for part in pieces(body_of(text,"enum",base)) {
+        for line in part.split("\n") {
+            let decl = line.trim()
+            let end = name_end(decl,0)
+            if end == 0 || decl[0..end] != variant { continue }
+            let rest = part[(part.find(variant) ?? 0)+end..part.len()].trim()
+            if rest.is_empty() { return "" }
+            let inside = rest[1..std.num.max(1,closing(rest,0))]
+            if rest.starts_with("(") {
+                let types = pieces(inside)
+                return if n < types.len() && field.is_empty() { types[n].clone() } else { "" }
+            }
+            for (name,kind) in field_list(inside) { if name == field { return kind.clone() } }
+        }
+    }
+    ""
+}
+
+priv fn library_entry(index: [Suggestion], name: str) -> str {
+    let full = if name.starts_with("std.") { name.clone() } else { "std.$name" }
+    for entry in index { if entry.label == full { return entry.detail.clone() } }
+    ""
+}
+
+priv fn after_name(sig: str) -> str {
+    let i = (sig.find("fn ") ?? return "")+3
+    while i < sig.len() && (name_byte(sig.byte(i)) || sig.byte(i) == 46) { i += 1 }
+    sig[i..sig.len()].clone()
+}
+
+priv fn function(w: World, index: [Suggestion], name: str) -> Signature {
+    if declared(w.text,"fn",name) is .Some(end) { return signature(w.text[end..w.text.len()]) }
+    signature(after_name(library_entry(index,name)))
+}
+
+// Library modules that hold a type's methods.
+priv fn homes(base: str) -> Vec<str> {
+    if base == "str" { return ["std.text."] }
+    if base == "[]" { return ["std.slice."] }
+    if base == "Vec" { return ["std.Vec.","std.slice."] }
+    if base.is_empty() { return [] }
+    ["std.$base."]
+}
+
+priv fn takes(sig: Signature, base: str) -> bool {
+    if sig.params.is_empty() { return false }
+    let first = base_of(param_type(sig.params[0]))
+    first == base || (base == "Vec" && first == "[]")
+}
+
+priv fn method(w: World, index: [Suggestion], t: str, name: str) -> Signature {
+    let base = base_of(t)
+    if declared(w.text,"fn","$base.$name") is .Some(end) { return signature(w.text[end..w.text.len()]) }
+    for home in homes(base) {
+        let sig = signature(after_name(library_entry(index,"$home$name")))
+        if takes(sig,base) { return sig }
+    }
+    Signature {}
+}
+
+priv fn returned(w: World, index: [Suggestion], sig: Signature, on: str, given: str, args: str, fuel: u64) -> str {
+    if sig.result.is_empty() { return "" }
+    let types: Vec<str> = []
+    let explicit = pieces(given)
+    for n in 0..sig.generics.len() { types.push(if n < explicit.len() { explicit[n].clone() } else { "" }) }
+    let skip: u64 = if on.is_empty() { 0 } else { 1 }
+    if skip == 1 && sig.params.len() > 0 { unify(param_type(sig.params[0]),on,sig.generics,mut types,8) }
+    if !sig.generics.is_empty() {
+        let values = pieces(args)
+        for i in 0..values.len() {
+            if i+skip < sig.params.len() { unify(param_type(sig.params[i+skip]),type_of(w,index,values[i],fuel),sig.generics,mut types,8) }
+        }
+    }
+    filled(sig.result,sig.generics,types)
+}
+
+// The value a block ends with.
+priv fn block_type(w: World, index: [Suggestion], body: str, arms: bool, fuel: u64) -> str {
+    let text = body.trim()
+    if arms {
+        let at = outer(text,"=>",false)
+        if at >= text.len() { return "" }
+        let rest = text[at+2..text.len()].trim()
+        let value = rest[0..std.num.min(outer(rest,",",false),outer(rest,"\n",false))]
+        if value.starts_with("{") { return block_type(w,index,value[1..std.num.max(1,closing(value,0))],false,fuel) }
+        let found = type_of(w,index,value,fuel)
+        if !found.is_empty() || value.len() >= rest.len() { return found }
+        return block_type(w,index,rest[value.len()+1..rest.len()],true,fuel)
+    }
+    let last = text.clone()
+    loop {
+        let cut = std.num.min(outer(last,"\n",false),outer(last,";",false))
+        if cut >= last.len() { break }
+        last = last[cut+1..last.len()].trim().clone()
+    }
+    type_of(w,index,last,fuel)
+}
+
+priv fn type_of(w: World, index: [Suggestion], source: str, fuel: u64) -> str {
+    if fuel == 0 { return "" }
+    let e = source.trim().clone()
+    for word in ["move ","mut ","try "] { if e.starts_with(word) { e = e[word.len()..e.len()].trim().clone() } }
+    if e.is_empty() { return "" }
+    let less = fuel-1
+    if e.starts_with("if ") || e.starts_with("match ") {
+        let open = e.find("{") ?? return ""
+        let end = closing(e,open)
+        let found = block_type(w,index,e[open+1..std.num.max(open+1,end)],e.starts_with("match "),less)
+        if !found.is_empty() || end >= e.len() { return found }
+        let rest = e[end+1..e.len()].trim()
+        if !rest.starts_with("else") { return "" }
+        let other = rest[4..rest.len()].trim()
+        if other.starts_with("if ") { return type_of(w,index,other,less) }
+        if !other.starts_with("{") { return "" }
+        return block_type(w,index,other[1..std.num.max(1,closing(other,0))],false,less)
+    }
+    e = e[0..outer(e," catch ",false)].trim().clone()
+    for mark in ["&&","||","==","!=","<=",">="," < "," > "," is "] { if outer(e,mark,false) < e.len() { return "bool" } }
+    let or = outer(e,"??",false)
+    if or < e.len() {
+        let left = type_of(w,index,e[0..or],less)
+        return if base_of(left) == "Option" { first_arg(left) } else { left }
+    }
+    let dots = outer(e,"..",false)
+    if dots < e.len() {
+        let left = type_of(w,index,e[0..dots],less)
+        return if left.is_empty() { "" } else { "Range<$left>" }
+    }
+    for mark in ["+"," - ","*","/","%"] {
+        let at = outer(e,mark,false)
+        if at > 0 && at < e.len() { return type_of(w,index,e[0..at],less) }
+    }
+    let first = e.byte(0)
+    if first == 33 { return "bool" }
+    if first == 45 {
+        let t = type_of(w,index,e[1..e.len()],less)
+        return if t == "u64" { "i64" } else { t }
+    }
+    let t = ""
+    let i: u64 = 0
+    if first == 34 {
+        t = "str"
+        i = 1
+        while i < e.len() && e.byte(i) != 34 { i += 1 }
+        while i < e.len() && e.byte(i) == 34 { i += 1 }
+    } else if first == 40 {
+        let end = closing(e,0)
+        let inside = e[1..std.num.max(1,end)]
+        t = if pieces(inside).len() == 1 { type_of(w,index,inside,less) } else { "" }
+        i = end+1
+    } else if first == 91 {
+        let end = closing(e,0)
+        let inside = e[1..std.num.max(1,end)]
+        if outer(inside,";",false) < inside.len() { return "" }
+        let items = pieces(inside)
+        let item = if items.is_empty() { "" } else { type_of(w,index,items[0],less) }
+        t = if item.is_empty() { "Vec" } else { "Vec<$item>" }
+        i = end+1
+    } else if first >= 48 && first <= 57 {
+        i = name_end(e,0)
+        let whole = i
+        if i+1 < e.len() && e.byte(i) == 46 && e.byte(i+1) >= 48 && e.byte(i+1) <= 57 { i = name_end(e,i+1) }
+        t = if whole == i { "u64" } else { "f64" }
+        for kind in ["u8","u16","u32","i32","i64","f32","f64"] { if e[0..i].ends_with(kind) { t = kind.clone() } }
+    } else if first == 46 {
+        i = name_end(e,1)
+        let variant = e[1..i]
+        if variant == "None" { t = "Option" }
+        if variant == "Some" && i < e.len() && e.byte(i) == 40 {
+            let end = closing(e,i)
+            let inner = type_of(w,index,e[i+1..std.num.max(i+1,end)],less)
+            t = if inner.is_empty() { "Option" } else { "Option<$inner>" }
+            i = end+1
+        }
+    } else if name_byte(first) {
+        i = name_end(e,0)
+        let root = e[0..i]
+        if root == "true" || root == "false" { return "bool" }
+        if root == "std" || (first >= 65 && first <= 90) {
+            while i+1 < e.len() && e.byte(i) == 46 && name_byte(e.byte(i+1)) { i = name_end(e,i+1) }
+        }
+        let path = e[0..i].clone()
+        let given = ""
+        if i < e.len() && e.byte(i) == 60 {
+            let end = closing(e,i)
+            if end+1 < e.len() && e.byte(end+1) == 40 { given = e[i+1..end].clone(); i = end+1 }
+        }
+        let parent = path[0..path.len()]
+        let split: u64 = 0
+        for j in 0..path.len() { if path.byte(j) == 46 { split = j } }
+        if split > 0 { parent = path[0..split] }
+        let variant = split > 0 && declared(w.text,"enum",parent) is .Some(_)
+        if i < e.len() && e.byte(i) == 40 {
+            let end = closing(e,i)
+            t = returned(w,index,function(w,index,path),"",given,e[i+1..std.num.max(i+1,end)],less)
+            if t.is_empty() && variant { t = parent.clone() }
+            i = end+1
+        } else {
+            let brace = i
+            while brace < e.len() && e.byte(brace) == 32 { brace += 1 }
+            if first >= 65 && first <= 90 && brace < e.len() && e.byte(brace) == 123 {
+                t = if variant { parent.clone() } else { path.clone() }
+                i = closing(e,brace)+1
+            } else if variant { t = parent.clone() }
+            else if split == 0 { t = lookup(w,index,path,less) }
+            else {
+                let sig = library_entry(index,path)
+                if sig.starts_with("pub const ") { t = param_type(sig[10..sig.len()]) }
+            }
+        }
+    }
+    // Follow fields, calls, indexes and ?.
+    loop {
+        if t.is_empty() || i >= e.len() { break }
+        let c = e.byte(i)
+        if c == 32 || c == 10 {
+            let j = i
+            while j < e.len() && (e.byte(j) == 32 || e.byte(j) == 10) { j += 1 }
+            if j >= e.len() || e.byte(j) != 46 { break }
+            i = j
+        } else if c == 63 {
+            if one_of("Option Result",base_of(t)) { t = first_arg(t) }
+            i += 1
+        } else if c == 91 {
+            let end = closing(e,i)
+            if !e[i..std.num.min(end,e.len())].contains("..") { t = if base_of(t) == "str" { "" } else { element(t) } }
+            i = end+1
+        } else if c == 46 {
+            let end = name_end(e,i+1)
+            if end == i+1 { return "" }
+            let name = e[i+1..end].clone()
+            let given = ""
+            i = end
+            if i < e.len() && e.byte(i) == 60 {
+                let stop = closing(e,i)
+                if stop+1 < e.len() && e.byte(stop+1) == 40 { given = e[i+1..stop].clone(); i = stop+1 }
+            }
+            let called = i < e.len() && e.byte(i) == 40
+            let args = ""
+            if called {
+                let stop = closing(e,i)
+                args = e[i+1..std.num.max(i+1,stop)].clone()
+                i = stop+1
+            }
+            let brace = i
+            while brace < e.len() && e.byte(brace) == 32 { brace += 1 }
+            if brace < e.len() && e.byte(brace) == 123 { called = true; i = closing(e,brace)+1 }
+            if !called { t = field_type(w.text,t,name) }
+            else if name == "clone" { t = plain(t) }
+            else { t = returned(w,index,method(w,index,t,name),t,given,args,less) }
+        } else { return "" }
+    }
+    plain(t)
+}
+
+// Walk left over one value such as rows[0].name or text.trim()?.
+priv fn receiver(s: str, end: u64) -> str {
+    let i = end
+    loop {
+        if i == 0 { break }
+        let c = s.byte(i-1)
+        if c == 63 { i -= 1; continue }
+        if c == 41 || c == 93 || c == 62 || c == 125 {
+            let depth: u64 = 0
+            let j = i
+            let open: u8 = if c == 41 { 40 } else if c == 93 { 91 } else if c == 125 { 123 } else { 60 }
+            while j > 0 {
+                let x = s.byte(j-1)
+                if x == c { depth += 1 }
+                if x == open { depth -= 1 }
+                j -= 1
+                if depth == 0 { break }
+            }
+            if depth > 0 { return "" }
+            i = j
+            // A closure or a literal follows its name after a space.
+            if c == 125 { while i > 0 && s.byte(i-1) == 32 { i -= 1 } }
+            if i > 0 && (name_byte(s.byte(i-1)) || s.byte(i-1) == 41 || s.byte(i-1) == 93 || (s.byte(i-1) == 62 && c == 41)) { continue }
+            break
+        }
+        if c == 34 {
+            i -= 1
+            while i > 0 && s.byte(i-1) != 34 { i -= 1 }
+            if i > 0 { i -= 1 }
+            while i > 0 && s.byte(i-1) == 34 { i -= 1 }
+            break
+        }
+        if !name_byte(c) { break }
+        while i > 0 && name_byte(s.byte(i-1)) { i -= 1 }
+        if i > 1 && s.byte(i-1) == 46 && s.byte(i-2) != 46 && s.byte(i-2) != 32 { i -= 1 } else { break }
+    }
+    s[i..end].clone()
+}
+
+// The nearest unclosed bracket to the left.
+priv fn opener(s: str, start: u64, end: u64) -> Option<u64> {
+    let depth: u64 = 0
+    let i = end
+    while i > start {
+        i -= 1
+        let c = s.byte(i)
+        if c == 41 || c == 93 || c == 125 { depth += 1 }
+        else if c == 40 || c == 91 || c == 123 {
+            if depth == 0 { return .Some(i) }
+            depth -= 1
+        }
+    }
+    .None
+}
+
+// An initializer runs to the end of its line, or on while a line continues it.
+priv fn statement(s: str) -> str {
+    let from: u64 = 0
+    loop {
+        let end = from+outer(s[from..s.len()],"\n",false)
+        if end >= s.len() { break }
+        let next = s[end..s.len()].trim()
+        if !next.starts_with(".") && !next.starts_with("??") { return s[0..end].clone() }
+        from = end+1
+    }
+    s[0..s.len()].clone()
+}
+
+// A name inside .Variant(...) or .Variant { ... }.
+priv fn pattern_type(w: World, index: [Suggestion], start: u64, open: u64, at: u64, name: str, closed: bool, fuel: u64) -> str {
+    let text = w.text
+    let head = text[start..open].trim()
+    let v = head.len()
+    while v > 0 && name_byte(head.byte(v-1)) { v -= 1 }
+    if v == 0 || v == head.len() || head.byte(v-1) != 46 { return "" }
+    let variant = head[v..head.len()]
+    let end = closing(text,open)
+    let n = pieces(text[open+1..at]).len()
+    let field = if text.byte(open) == 123 { name.clone() } else { "" }
+    // Skip an enum name written before the variant.
+    while v > 1 && name_byte(head.byte(v-2)) { v -= 1 }
+    let before = head[0..v-1].trim()
+    let rest = if end < text.len() { text[end+1..text.len()].trim() } else { "" }
+    let subject = ""
+    if ends_word(before,"is") {
+        if closed { return "" }
+        subject = receiver(text,start+before[0..before.len()-2].trim().len())
+    } else if ends_word(before,"let") {
+        if !rest.starts_with("=") { return "" }
+        let value = statement(rest[1..rest.len()])
+        subject = value[0..outer(value," else",false)].clone()
+    } else {
+        let arrow = rest.find("=>") ?? return ""
+        if rest[0..arrow].contains("\n") { return "" }
+        let block = opener(text,start,start+before.len()) ?? return ""
+        let line = text[start..block]
+        let from = line.len()
+        while from > 0 && line.byte(from-1) != 10 { from -= 1 }
+        let word = from+(line[from..line.len()].find("match ") ?? return "")
+        subject = line[word+6..line.len()].clone()
+    }
+    payload(text,type_of(w,index,subject,fuel),variant,n,field)
+}
+
+priv fn binding(w: World, index: [Suggestion], start: u64, i: u64, name: str, closed: bool, same: bool, fuel: u64) -> str {
+    let text = w.text
+    let before = text[start..i].trim()
+    for word in ["mut","move"] { if ends_word(before,word) { before = before[0..before.len()-word.len()].trim() } }
+    let after = text[i+name.len()..text.len()].trim()
+    if ends_word(before,"let") {
+        // A value is not in scope in its own initializer.
+        if same { return "" }
+        if after.starts_with(":") {
+            let t = after[1..after.len()]
+            return t[0..std.num.min(outer(t,"=",true),outer(t,"\n",true))].trim().clone()
+        }
+        if !after.starts_with("=") { return "" }
+        let value = statement(after[1..after.len()])
+        return type_of(w,index,value,fuel)
+    }
+    if ends_word(before,"for") && after.starts_with("in ") {
+        if closed { return "" }
+        let list = after[3..after.len()]
+        return element(type_of(w,index,list[0..outer(list,"{",false)],fuel))
+    }
+    if after.starts_with("=>") && before.ends_with("{") {
+        if closed { return "" }
+        // xs.filter { x => ... }
+        let call = before[0..before.len()-1].trim()
+        let value = receiver(text,start+call.len())
+        let dot = value.len()
+        if value.ends_with(")") { dot = opener(value,0,value.len()-1) ?? 0 }
+        while dot > 0 && name_byte(value.byte(dot-1)) { dot -= 1 }
+        if dot < 2 || value.byte(dot-1) != 46 { return "" }
+        return element(type_of(w,index,value[0..dot-1],fuel))
+    }
+    let open = opener(text,start,i) ?? return ""
+    if text.byte(open) == 40 && after.starts_with(":") && (before.ends_with("(") || before.ends_with(",")) {
+        if closed { return "" }
+        let t = after[1..after.len()]
+        let end = std.num.min(outer(t,",",true),std.num.min(outer(t,")",true),outer(t,"=",true)))
+        return t[0..end].trim().clone()
+    }
+    if before.ends_with("(") || before.ends_with(",") || before.ends_with("{") { return pattern_type(w,index,start,open,i,name,closed,fuel) }
+    ""
+}
+
+// The opening brace of a pattern such as .Broken { why } that closes at end.
+priv fn binds(text: str, start: u64, end: u64) -> Option<u64> {
+    let next = text[end+1..std.num.min(end+40,text.len())].trim()
+    if !next.starts_with("=>") && !next.starts_with("{") && !next.starts_with("&&") { return .None }
+    let open = opener(text,start,end) ?? return .None
+    if text.byte(open) != 123 { return .None }
+    let head = text[start..open].trim()
+    let v = head.len()
+    while v > 0 && name_byte(head.byte(v-1)) { v -= 1 }
+    if v > 0 && v < head.len() && head.byte(v-1) == 46 { .Some(open) } else { .None }
+}
+
+// Search upward from the caret for the closest binding still in scope.
+priv fn lookup(w: World, index: [Suggestion], name: str, fuel: u64) -> str {
+    if fuel == 0 || name.is_empty() { return "" }
+    let text = w.text
+    let at = std.num.min(w.at,text.len())
+    let start = at
+    // Functions and tests begin in the first column.
+    while start > 0 {
+        start -= 1
+        if (start == 0 || text.byte(start-1) == 10) && name_byte(text.byte(start)) { break }
+    }
+    let depth: u64 = 0
+    let closed = false
+    let same = true
+    let pattern = std.u64.MAX
+    let i = at
+    while i > start {
+        i -= 1
+        let c = text.byte(i)
+        if c == 125 {
+            // The braces of a pattern are not a scope.
+            if depth == 0 && binds(text,start,i) is .Some(open) { pattern = open } else { depth += 1 }
+            continue
+        }
+        if c == 123 {
+            if i == pattern { pattern = std.u64.MAX; continue }
+            if depth > 0 { depth -= 1; if depth == 0 { closed = true } } else { closed = false; same = false }
+            continue
+        }
+        if depth > 0 { continue }
+        if c == 10 || c == 59 { closed = false; same = false; continue }
+        if !name_byte(c) || (i > start && name_byte(text.byte(i-1))) { continue }
+        let end = name_end(text,i)
+        if end > at || text[i..end] != name || (i > 0 && text.byte(i-1) == 46) { continue }
+        let found = binding(World { text: text.clone(), at: i },index,start,i,name,closed,same,fuel-1)
+        if !found.is_empty() { return plain(found) }
+        // An unreadable let still hides anything above it.
+        let before = text[start..i].trim()
+        if !same && (ends_word(before,"let") || ends_word(before,"let mut")) { return "" }
+    }
+    if declared(text,"const",name) is .Some(end) {
+        let rest = text[end..text.len()].trim()
+        if rest.starts_with(":") { return plain(rest[1..outer(rest,"=",true)]) }
+    }
+    ""
+}
+
+// Fields first, then the file's own functions, then the library's.
+priv fn members(w: World, index: [Suggestion], value: str, typed: str) -> Vec<Suggestion> {
+    let out: Vec<Suggestion> = []
+    let text = w.text
+    // A type of the learner's own offers its variants and functions.
+    let own = declared(text,"struct",value).is_some() || declared(text,"enum",value).is_some()
+    let t = if own { value.clone() } else { type_of(w,index,value,FUEL) }
+    let base = base_of(t)
+    if base.is_empty() { return out }
+    if own {
+        for part in pieces(body_of(text,"enum",base)) {
+            for line in part.split("\n") {
+                let name = line.trim()[0..name_end(line.trim(),0)]
+                if !name.is_empty() && begins(name,typed) && !line.trim()[name.len()..line.trim().len()].starts_with(":") { out.push(Suggestion { label: name.clone(), detail: "variant" }) }
+            }
+        }
+    } else {
+        for (name,kind) in field_list(body_of(text,"struct",base)) { if begins(name,typed) { out.push(Suggestion { label: name.clone(), detail: move kind }) } }
+    }
+    let seen = Set.new<str>()
+    let mark = "fn $base."
+    let from: u64 = 0
+    while from < text.len() {
+        let i = text.find_from(mark,from) ?? break
+        from = i+mark.len()
+        let end = name_end(text,from)
+        let name = text[from..end].clone()
+        let sig = signature(text[end..text.len()])
+        if name.is_empty() || !begins(name,typed) || (!own && !takes(sig,base)) || !seen.insert(name.clone()) { continue }
+        let head = text[i..text.len()]
+        let stop = std.num.min(outer(head,"{",true),outer(head,"\n",true))
+        out.push(Suggestion { label: move name, detail: "pub ${head[0..stop].trim()}" })
+    }
+    if own { return out }
+    let rest: Vec<Suggestion> = []
+    for home in homes(base) {
+        for entry in index {
+            if !entry.label.starts_with(home) { continue }
+            let name = entry.label[home.len()..entry.label.len()]
+            if name.contains(".") || name == "black_box" || !begins(name,typed) || seen.contains(name) || !entry.detail.starts_with("pub fn ") { continue }
+            if !takes(signature(after_name(entry.detail)),base) { continue }
+            let _ = seen.insert(name.clone())
+            rest.push(Suggestion { label: name.clone(), detail: entry.detail.clone() })
+        }
+    }
+    if begins("clone",typed) && !seen.contains("clone") && t != "bool" && !t.starts_with("[") { rest.push(Suggestion { label: "clone", detail: "pub fn clone(value: $t) -> $t" }) }
+    rest.sort_by(|a,b| std.text.cmp(a.label,b.label))
+    for item in rest { out.push(item.clone()) }
+    out
+}

@@ -1,0 +1,8 @@
+namespace lab
+
+test "Keep the signal" {
+    assert clean([-2, 0, 5, 5]) == [0, 5, 5]
+    assert clean([5, -1, 0, 5]) == [5, 0, 5]
+    assert clean([-9]).is_empty()
+    assert clean([]).is_empty()
+}

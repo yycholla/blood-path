@@ -1,0 +1,8 @@
+namespace lab
+
+test "Keep the alarm latched" {
+    assert next_alarm(.Quiet, false) == .Quiet
+    assert next_alarm(.Quiet, true) == .Ringing
+    assert next_alarm(.Ringing, false) == .Ringing
+    assert next_alarm(.Ringing, true) == .Ringing
+}

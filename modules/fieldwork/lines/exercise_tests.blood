@@ -1,0 +1,9 @@
+namespace lab
+
+test "Read a multiline log" {
+    assert occupied("") == 0
+    assert occupied("wind rose\n   \nrain") == 2
+    assert occupied("one two") == 1
+    assert occupied("one\n \ntwo\n") == 2
+    assert occupied("   ") == 0
+}

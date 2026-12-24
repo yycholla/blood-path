@@ -1,0 +1,3 @@
+title = "Fieldwork"
+description = "Combine file access, parsing and summaries."
+lessons = ["station", "sandbox", "lines", "aggregate", "report"]

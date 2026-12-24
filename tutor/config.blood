@@ -1,0 +1,194 @@
+namespace tutor
+
+@derive(std.Json)
+priv struct Course { priv title: str, priv language: str, priv version: str, priv modules: Vec<str> }
+@derive(std.Json)
+priv struct Module { priv title: str, priv description: str, priv lessons: Vec<str> }
+@derive(std.Json)
+priv struct Knowledge { priv r#requires: Vec<str>, priv teaches: Vec<str>, priv expands: Vec<str>, priv utilizes: Vec<str> = [], priv assesses: Vec<str> = [] }
+@derive(std.Json)
+priv struct Content { priv lesson: str, priv hint: str, priv solution: str, priv practice: str }
+@derive(std.Json)
+priv struct Exercise { priv source: str, priv tests: str, priv inputs: Vec<str>, priv starter: str = "", priv function: str = "", priv techniques: Vec<Technique> = [] }
+@derive(std.Json)
+priv struct Spec {
+    priv title: str
+    priv difficulty: str
+    priv estimated_minutes: u64
+    priv r#type: str
+    priv knowledge: Knowledge
+    priv content: Content
+    priv exercise: Exercise
+}
+
+priv struct Invalid { priv message: str }
+
+priv fn config<T: std.Json>(path: str) -> T needs { std.sys.Fs } fails { Invalid } {
+    let text = read(path)
+    let doc = toml.parse(text) catch {
+        toml.Error { line, col, msg, .. } => fail Invalid { message: "$path ($line,$col) $msg" }
+    }
+    std.json.decode<T>(toml.encode_json(doc, false)) catch {
+        std.json.Bad { .. } => fail Invalid { message: "$path missing or invalid fields" }
+    }
+}
+
+test "parse course settings" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("test.toml", "requires = ['#a']\nteaches = ['#b']\nexpands = []")?
+        let k = config<Knowledge>("test.toml")?
+        assert k.r#requires == ["#a"]
+    }
+}
+
+priv fn safe(path: str) -> bool {
+    for part in path.split("/") {
+        if part.is_empty() || part == "." || part == ".." { return false }
+    }
+    !path.is_empty()
+}
+
+priv fn distinct(names: [str], path: str, prefix: str) fails { Invalid } {
+    let seen: Vec<str> = []
+    for name in names {
+        if !safe(name) || name.contains("/") || !name.starts_with(prefix) || name == "#" || name.contains(" ") || seen.contains(name) {
+            fail Invalid { message: "$path invalid or duplicate entry '$name'" }
+        }
+        seen.push(name.clone())
+    }
+}
+
+priv fn file(path: str, name: str) needs { std.sys.Fs } fails { Invalid } {
+    if !safe(name) { fail Invalid { message: "Invalid relative path $name in $path" } }
+    let info = std.sys.Fs.stat("$path/$name") catch {
+        std.sys.IoError { .. } => fail Invalid { message: "Missing or inaccessible file $path/$name" }
+    }
+    if info.kind != .File { fail Invalid { message: "Expected a file at $path/$name" } }
+}
+
+priv fn valid_kind(kind: str, k: Knowledge) -> bool {
+    if kind == "exercise" { return !k.teaches.is_empty() }
+    if kind != "practice" || !k.teaches.is_empty() || k.expands.is_empty() { return false }
+    for tag in k.expands {
+        if !k.r#requires.contains(tag) { return false }
+    }
+    true
+}
+
+test "practice reinforces prerequisites without teaching new tags" {
+    let review = Knowledge { r#requires: ["#a"], teaches: [], expands: ["#a"] }
+    assert valid_kind("practice", review)
+    assert !valid_kind("exercise", review)
+    review.teaches.push("#new")
+    assert !valid_kind("practice", review)
+    review.teaches.clear()
+    review.expands.push("#unknown")
+    assert !valid_kind("practice", review)
+}
+
+priv fn validate(items: [Lesson]) fails { Invalid } {
+    let reachable: Vec<str> = []
+    for _ in 0..items.len() {
+        let before = reachable.len()
+        for item in items {
+            if missing(item, reachable).is_empty() {
+                for tag in item.spec.knowledge.teaches {
+                    if !reachable.contains(tag) { reachable.push(tag.clone()) }
+                }
+            }
+        }
+        if before == reachable.len() { break }
+    }
+    for item in items {
+        for tag in missing(item, reachable) {
+            fail Invalid { message: "${item.relative} requires $tag with no reachable teacher (missing or circular prerequisite)" }
+        }
+    }
+}
+
+priv fn catalog(root: str, course: Course) -> Vec<Lesson> needs { std.sys.Fs } fails { Invalid } {
+    let out: Vec<Lesson> = []
+    if course.language != "blood" || course.title.is_empty() || course.modules.is_empty() {
+        fail Invalid { message: "course.toml needs a title, language blood and at least one module" }
+    }
+    distinct(course.modules, "course.toml", "")?
+    for group in course.modules {
+        let base = "$root/modules/$group"
+        let section = config<Module>("$base/module.toml")?
+        if section.lessons.is_empty() || section.title.is_empty() { fail Invalid { message: "$base needs a title and lessons" } }
+        distinct(section.lessons, "$base/module.toml", "")?
+        for id in section.lessons {
+            let path = "$base/$id"
+            let spec = config<Spec>("$path/lesson.toml")?
+            if !valid_kind(spec.r#type, spec.knowledge) || spec.title.is_empty() || spec.estimated_minutes == 0 {
+                fail Invalid { message: "$path needs a title and positive duration. Exercises teach tags. Practice teaches none and expands at least one required tag." }
+            }
+            validate_techniques(spec.exercise,path)?
+            distinct(spec.knowledge.r#requires, path, "#")?
+            distinct(spec.knowledge.teaches, path, "#")?
+            distinct(spec.knowledge.expands, path, "#")?
+            distinct(spec.knowledge.utilizes, path, "#")?
+            distinct(spec.knowledge.assesses, path, "#")?
+            file(path, "package.blood")?
+            file(path, spec.content.lesson)?
+            file(path, spec.content.hint)?
+            file(path, spec.content.practice)?
+            file(path, spec.content.solution)?
+            file(path, spec.exercise.source)?
+            file(path, spec.exercise.tests)?
+            if !spec.exercise.starter.is_empty() { file(path, spec.exercise.starter)? }
+            for input in spec.exercise.inputs {
+                file(path, input)?
+            }
+            out.push(Lesson { relative: "modules/$group/$id", group: section.title.clone(), description: section.description.clone(), path: move path, spec: move spec })
+        }
+    }
+    validate(out)?
+    out
+}
+
+test "validate dependency paths and suggest a ready lesson out of order" {
+    provide { std.sys.MemFs } {
+        let course = Course { title: "Course", language: "blood", version: "1", modules: ["unit"] }
+        std.sys.Fs.make_dir_all("modules/unit")?
+        std.sys.write_text("modules/unit/module.toml", "title='Unit'\ndescription='Example'\nlessons=['next','start']")?
+        let spec = "title='Test'\ndifficulty='easy'\nestimated_minutes=5\ntype='exercise'\n[content]\nlesson='note'\nhint='note'\nsolution='note'\npractice='note'\n[exercise]\nsource='app.blood'\ntests='tests.blood'\ninputs=[]\n[knowledge]\nexpands=[]\n"
+        for id in ["start", "next"] {
+            let path = "modules/unit/$id"
+            std.sys.Fs.make_dir_all(path)?
+            for name in ["note", "app.blood", "tests.blood", "package.blood"] {
+                std.sys.write_text("$path/$name", "example")?
+            }
+        }
+        let start = "modules/unit/start/lesson.toml"
+        std.sys.write_text("modules/unit/next/lesson.toml", "${spec}requires=['#a']\nteaches=['#b']")?
+        std.sys.write_text(start, "${spec}requires=['#b']\nteaches=['#a']")?
+        assert (try catalog(".", course)).is_err()
+        std.sys.write_text(start, "${spec}requires=[]\nteaches=['#a']")?
+        let items = catalog(".", course)?
+        let state = load_progress(".")?
+        assert recommend(items, state) == 1
+        assert lesson_page(items, 0, state).contains("Missing #a → lesson 2")
+        record(".", mut state, items[1].relative, items[1].spec.knowledge.teaches, true)?
+        assert recommend(items, state) == 0
+        let paths = tree("Course", items, state, ["--list", "a"], false, 80)?
+        assert paths.contains("#a ✓ learned")
+        assert paths.contains("✓ 02  Unit / Test  teaches")
+        assert !paths.contains("\x1b")
+        let deps = tree("Course", items, state, ["--list", "--deps", "b"], false, 80)?
+        assert deps.contains("   └─ #a ✓ learned")
+        let data = tree("Course", items, state, ["--output", "json", "--deps", "b"], true, 80)?
+        let exported = std.json.decode<Graph>(data)?
+        assert exported.tags == ["#b", "#a"]
+        assert exported.learned == ["#a"]
+        assert exported.edges.len() == 3
+        assert exported.lessons[1].passed
+        let flow = tree("Course", items, state, ["a"], false, 100)?
+        assert flow.contains("──›  #a ✓  ──")
+        assert !flow.contains("\x1b")
+        assert (try tree("Course", items, state, ["--output"], false, 80)).is_err()
+        assert !menu(items, state, 1).contains("! prerequisites")
+        assert (try distinct(["one", "one"], "test", "")).is_err()
+        assert (try file(".", "absent")).is_err()
+    }
+}

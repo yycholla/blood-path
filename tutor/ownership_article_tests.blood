@@ -1,0 +1,35 @@
+namespace tutor
+
+test "ownership articles separate copies from writes and handoffs" {
+    provide { std.sys.Host } {
+        let root = std.sys.Env.var("BLOODPATH_COURSE") ?? ".."
+        let borrowed = article_snippets(root,"ownership/alert",3)
+        let changed = article_snippets(root,"ownership/log",3)
+        let owned = article_snippets(root,"ownership/seal",3)
+        assert borrowed[1] == owned[0]
+        let _ = article_snippets(root,"ownership/review",0)
+        let _ = article_snippets(root,"ownership/batch",0)
+        let _ = article_snippets(root,"ownership/receipt",0)
+        let lines: Vec<str> = [
+            "namespace article",
+            borrowed[0].clone(),borrowed[1].clone(),
+            changed[0].clone(),changed[1].clone(),owned[1].clone(),
+            "test \"route tickets\" {",
+            borrowed[2].clone(),
+            "assert board == \"Lake\" && pass == \"Lake loop\"",
+            "assert printed(board) == ticket(board) && board == \"Lake\"",
+            "}",
+            "test \"desk list\" {",
+            "let original: Vec<i64> = [3]",
+            "assert draft(original,5) == [3,5] && original == [3]",
+            changed[2].clone(),
+            "assert desk == [3,5,5]",
+            "}",
+            "test \"souvenir\" {",
+            owned[2].clone(),
+            "assert souvenir == \"Lake loop\"",
+            "}",
+        ]
+        run_article(std.text.join(lines,"\n"))?
+    }
+}

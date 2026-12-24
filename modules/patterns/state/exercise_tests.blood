@@ -1,0 +1,8 @@
+namespace lab
+
+test "A state machine for a beacon" {
+    assert step(.Off, true) == .On
+    assert step(.On, true) == .Off
+    assert step(.Off, false) == .Off
+    assert step(.On, false) == .On
+}

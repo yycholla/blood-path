@@ -1,0 +1,36 @@
+namespace tutor
+
+// Fixed steps make the trajectory independent of redraw frequency. Only
+// integrate the brief free-flight portion after clearing the inner collar.
+priv fn crew(t: f32, go: bool) -> Pose {
+    let age = if go { std.num.max(0.0,t-3.24) } else { 0.0 }
+    let x = 108.0+256.0*smooth_unit((age-0.35)/2.55)
+    let tuck = smooth_unit((65.0-std.f32.abs(x-196.0))/41.0)
+    let wind = smooth_unit((x-212.0)/60.0)
+    let p = Pose { x, y: 110.0+(1.0-tuck)*4.0*std.f32.sin(2.4*t),
+        roll: 0.26+0.11*std.f32.sin(t)+tuck, time: t, wind, tuck }
+    if wind <= 0.0 { return move p }
+    let dt: f32 = 1.0/120.0
+    let y: f32 = 0.0
+    let velocity: f32 = 0.0
+    let spin: f32 = 0.0
+    let angle: f32 = 1.25
+    for i in 0..(std.num.max(0.0,age-1.6)/dt).to_u64() {
+        let a = i.to_f32()*dt
+        let gust = std.f32.exp(-0.58*a)
+        velocity += dt*(3400.0*gust*std.f32.cos(a*8.0)-29.0*y-3.1*velocity)
+        y += dt*velocity
+        spin += dt*(68.0*gust*std.f32.cos(a*3.4)-3.0*spin+14.0*(1.3-angle))
+        angle += spin*dt
+        p.flash = std.num.max(0.0,p.flash-dt*6.0)
+        if std.f32.abs(y) > 33.0 {
+            y = std.num.clamp(y,-33.0,33.0)
+            if std.f32.abs(velocity) > 50.0 { p.flash = 1.0 }
+            spin += velocity*0.013
+            velocity *= -0.58
+        }
+    }
+    p.y += wind*(110.0+y-p.y)
+    p.roll += wind*(angle-p.roll)
+    move p
+}

@@ -1,0 +1,3 @@
+title = "Collections"
+description = "Process zero, one or many readings."
+lessons = ["walk", "peaks", "clean", "first", "review", "position", "counterexample"]

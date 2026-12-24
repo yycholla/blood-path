@@ -1,0 +1,28 @@
+title = "Walk through a list"
+difficulty = "beginner"
+estimated_minutes = 7
+type = "exercise"
+
+[knowledge]
+requires = ["#bindings","#signed","#expressions"]
+teaches = ["#loops","#slices","#updates"]
+expands = ["#bindings"]
+utilizes = ["#bindings", "#signed", "#expressions"]
+assesses = []
+
+[content]
+lesson = "lesson.md"
+hint = "hint.md"
+practice = "practice.md"
+solution = "solution.md"
+
+[exercise]
+source = "exercise.blood"
+tests = "exercise_tests.blood"
+starter = "starter.txt"
+inputs = []
+function = "sum"
+techniques = [
+    { kind = "binding", target = "total", hint = "Give the value a name with let total and use that name in the returned expression." },
+    { kind = "loop", hint = "Visit the readings in a loop and return the running sum after the loop." },
+]

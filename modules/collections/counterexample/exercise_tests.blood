@@ -1,0 +1,9 @@
+namespace lab
+
+test "Catch the faulty sensor" {
+    let n = counterexample()
+    assert allowed(n) == true
+    assert faulty(n) == false
+    assert n >= 1 && n <= 10
+    assert !(n >= 1 && n < 10)
+}

@@ -1,0 +1,160 @@
+namespace tutor
+
+// Blood thrown off a resize bar that is dragged quickly. Distances are in
+// points and speeds in points per tick.
+priv const SPLASH_MS: u64 = 16
+priv const SPLASH_SPEED: f32 = 5.0
+priv const SPLASH_DROPS: u64 = 110
+
+// Across runs in the direction the bar moves, along follows its length.
+@derive(Copy)
+priv struct Drop {
+    priv across: f32
+    priv along: f32
+    priv va: f32
+    priv vl: f32
+    priv size: f32
+    priv age: u64 = 0
+    priv life: u64
+    priv shade: u64
+}
+
+// One drag event: the bar, the pointer along it and where the bar is drawn.
+@derive(Copy)
+priv struct Pull { priv bar: Bar, priv at: f32, priv span: f32, priv level: f32, priv done: bool = false }
+
+priv struct Splash {
+    priv pull: Pull = Pull { bar: .Guide, at: 0.0, span: 0.0, level: 0.0 }
+    priv pulling: bool = false
+    priv ticking: bool = false
+    priv last: f32 = 0.0
+    priv seed: u64 = 1
+    priv drops: Vec<Drop> = []
+}
+
+priv fn bar_index(bar: Bar) -> u64 { match bar { .Guide => 0, .Demo => 1, .Output => 2 } }
+priv fn pulling(s: Splash, bar: Bar) -> bool { s.pulling && bar_index(s.pull.bar) == bar_index(bar) }
+
+priv fn splash_pull(mut s: Splash, pull: Pull, mut cmds: ui.Cmds<Action>) {
+    if !pulling(s,pull.bar) {
+        // A different bar has its own scale, so its drops start afresh.
+        if bar_index(s.pull.bar) != bar_index(pull.bar) { s.drops.clear() }
+        s.last = pull.level
+    }
+    s.pulling = !pull.done
+    s.pull = pull
+    if !s.ticking && pull.level != s.last {
+        s.ticking = true
+        cmds.after(std.time.millis(SPLASH_MS.to_i64()),.SplashTick)
+    }
+}
+
+// A fraction from 0 to 1 that depends only on the running count.
+priv fn splash_roll(mut s: Splash) -> f32 {
+    s.seed = (s.seed*48271)%2147483647
+    (s.seed%1000).to_f32()/999.0
+}
+
+priv fn splash_shed(mut s: Splash, speed: f32) {
+    let fast = std.f32.abs(speed)
+    if fast < SPLASH_SPEED { return }
+    let count = std.num.min(9u64,1+((fast-SPLASH_SPEED)/5.0).to_u64())
+    for _ in 0..count {
+        if s.drops.len() >= SPLASH_DROPS { return }
+        // Mostly near the pointer, with a few from farther along the bar.
+        let side = splash_roll(mut s)*2.0-1.0
+        let reach = side*side*side*std.num.min(260.0,60.0+fast*5.0)
+        // Drops keep part of the bar's speed and fall behind it.
+        let carry = std.num.clamp(speed,-26.0,26.0)*(0.12+splash_roll(mut s)*0.42)
+        let across = s.last+speed*splash_roll(mut s)
+        let vl = splash_roll(mut s)*3.6-1.8
+        let size = 2.0+(splash_roll(mut s)*splash_roll(mut s)*4.0+0.4).to_u64().to_f32()
+        let life = 20+(splash_roll(mut s)*24.0).to_u64()
+        s.drops.push(Drop { across, along: std.num.clamp(s.pull.at+reach,0.0,s.pull.span), va: carry, vl, size, life, shade: s.seed%5 })
+    }
+}
+
+priv fn splash_tick(mut s: Splash, mut cmds: ui.Cmds<Action>) {
+    // The guide bar is upright, so gravity runs along it. Panel bars lie flat.
+    let upright = s.pull.bar is .Guide
+    let kept: Vec<Drop> = []
+    for d in s.drops {
+        if d.age+1 >= d.life { continue }
+        let va = d.va*0.93+(if upright { 0.0 } else { 0.24f32 })
+        let vl = d.vl*0.97+(if upright { 0.24f32 } else { 0.0 })
+        kept.push(Drop { across: d.across+va, along: d.along+vl, va, vl, age: d.age+1, ..d })
+    }
+    s.drops = move kept
+    let speed = s.pull.level-s.last
+    if s.pulling { splash_shed(mut s,speed) }
+    s.last = s.pull.level
+    s.ticking = !s.drops.is_empty() || (s.pulling && speed != 0.0)
+    if s.ticking { cmds.after(std.time.millis(SPLASH_MS.to_i64()),.SplashTick) }
+}
+
+priv fn splash_ink(shade: u64) -> ui.Color {
+    match shade { 0 => ui.Color.srgb(150,8,34,1.0), 1 => ui.Color.srgb(184,9,41,1.0), 2 => accent(), _ => ui.Color.srgb(221,10,48,1.0) }
+}
+
+// Square, whole-point drops match the stepped edge of the stroke. They sit
+// over both panes but take no input.
+priv fn print_splash<Msg>(mut v: ui.View<Msg>, s: Splash, bar: Bar, level: f32) {
+    if s.drops.is_empty() || bar_index(s.pull.bar) != bar_index(bar) { return }
+    let upright = bar is .Guide
+    v.canvas("splash",ui.Size { w: 9.0, h: 9.0 }) { mut c, _ =>
+        c.set_overlay(true)
+        for d in s.drops {
+            let left = d.life-d.age
+            let size = if left < 6 { 1.0 } else if left < 12 { std.num.max(1.0,d.size-1.0) } else { d.size }
+            let ink = splash_ink(d.shade)
+            splash_dot(mut c,d.across-level,d.along,size,ink,upright)
+            // Fast drops drag a smaller one behind them.
+            if std.f32.abs(d.va)+std.f32.abs(d.vl) > 3.5 && size > 1.0 {
+                splash_dot(mut c,d.across-d.va*0.9-level,d.along-d.vl*0.9,size-1.0,ink,upright)
+            }
+        }
+    }
+}
+
+priv fn splash_dot(mut c: ui.canvas.Ctx, across: f32, along: f32, size: f32, ink: ui.Color, upright: bool) {
+    let a = std.f32.floor(across+4.5)
+    let l = std.f32.floor(along)
+    let x = if upright { a } else { l }
+    let y = if upright { l } else { a }
+    c.line(ui.canvas.Pt.new(x,y+size*0.5),ui.canvas.Pt.new(x+size,y+size*0.5),ui.canvas.StrokeStyle { width: size, ink })
+}
+
+test "a quick pull sheds drops that trail the bar, fall and then stop the clock" {
+    let cmds = ui.Cmds.new<Action>()
+    let s = Splash {}
+    let start = Pull { bar: .Guide, at: 200.0, span: 500.0, level: 400.0 }
+    splash_pull(mut s,start,mut cmds)
+    assert s.pulling && !s.ticking
+    // A slow pull stays clean and rests as soon as the bar does.
+    splash_pull(mut s,Pull { level: 403.0, ..start },mut cmds)
+    assert s.ticking
+    splash_tick(mut s,mut cmds)
+    assert s.drops.is_empty() && s.ticking
+    splash_tick(mut s,mut cmds)
+    assert !s.ticking
+    splash_pull(mut s,Pull { level: 443.0, ..start },mut cmds)
+    splash_tick(mut s,mut cmds)
+    let shed = s.drops.len()
+    assert shed > 3
+    for d in s.drops {
+        assert d.across >= 403.0 && d.across <= 443.0 && d.va > 0.0 && d.va < 40.0
+        assert d.along >= 0.0 && d.along <= 500.0
+    }
+    let vl = s.drops[0].vl
+    splash_tick(mut s,mut cmds)
+    assert s.drops.len() == shed && s.drops[0].vl > vl
+    s.pulling = false
+    for _ in 0..60 { splash_tick(mut s,mut cmds) }
+    assert s.drops.is_empty() && !s.ticking
+    // However hard the bar is shaken, the canvas keeps room for every stroke.
+    for i in 0..80 {
+        splash_pull(mut s,Pull { level: if i%2 == 0 { 900.0 } else { 300.0 }, ..start },mut cmds)
+        splash_tick(mut s,mut cmds)
+        assert s.drops.len() <= SPLASH_DROPS && SPLASH_DROPS*2 <= ui.canvas.CTX_STROKES
+    }
+}

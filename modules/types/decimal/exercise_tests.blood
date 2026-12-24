@@ -1,0 +1,8 @@
+namespace lab
+
+test "Measure a half" {
+    assert half(3.0) == 1.5
+    assert half(0.5) == 0.25
+    assert half(1.5) == 0.75
+    assert half(0.0) == 0.0
+}

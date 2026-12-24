@@ -1,0 +1,6 @@
+namespace lab
+
+pub fn accepted(lines: [str]) -> u64 {
+    // Your code here
+    0
+}

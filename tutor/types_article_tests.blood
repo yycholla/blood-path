@@ -1,0 +1,31 @@
+namespace tutor
+
+test "types articles predict signed travel, equal shares, van limits and a late fee" {
+    provide { std.sys.Host } {
+        let root = std.sys.Env.var("BLOODPATH_COURSE") ?? ".."
+        let signed = article_snippets(root,"types/signed",3)
+        let decimal = article_snippets(root,"types/decimal",3)
+        let logic = article_snippets(root,"types/logic",5)
+        let debug = article_snippets(root,"types/debug",3)
+        for lesson in ["ration","gate","ticket"] {
+            let _ = article_snippets(root,"types/$lesson",0)
+        }
+        // Keep the original faulty function available alongside the repair.
+        let original = debug[0].replace("charged","early")
+        let source: Vec<str> = [
+            "namespace article",
+            std.text.join(signed,"\n"), std.text.join(decimal,"\n"), std.text.join(logic,"\n"),
+            original.clone(),debug[2].clone(),debug[1].clone(),
+            "test \"predictions\" {",
+            "assert up() == 3 && down() == -3",
+            "assert travel(-1,2) == 3 && travel(-1,-1) == 0",
+            "assert handle() == 1.25 && joined() == 5.0 && piece(2.0) == 0.5",
+            "assert !can_leave(3) && can_leave(5) && !can_leave(7)",
+            "assert allowed(4) && allowed(6) && !allowed(7)",
+            "assert warn(3) && !warn(4) && !warn(6) && warn(7)",
+            "assert early(7) && !charged(7)",
+            "}",
+        ]
+        run_article(std.text.join(source,"\n"))?
+    }
+}

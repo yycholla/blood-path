@@ -1,0 +1,293 @@
+#!/usr/bin/env -S python3 -I
+"""Pull Advent of Code puzzles into Bloodpath workspaces.
+
+  sync            set up every released day, then pick up newly unlocked parts
+  sync 3 4        only these days
+  sync --list     print released days, without needing a login
+  sync --login    check and save the session cookie from $AOC_SESSION or stdin
+
+Pages and inputs are cached in .cache. A day is only requested again while its
+second part is still locked. Your exercise files are never overwritten.
+Exit status 3 means the login is missing or has expired.
+"""
+import html, json, os, re, sys, time, urllib.error, urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+YEAR = 2026
+SITE = f"https://adventofcode.com/{YEAR}"
+CACHE = ROOT / ".cache"
+SESSION = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "adventofcode" / "session"
+LOCKED = "// Part two is locked."
+last = 0.0
+
+# Which <pre> blocks of part one are examples, and the answers printed beside
+# them. A string instead of a number is an example quoted inline in the prose.
+# Each entry: (block or text, expected, chunk). A chunk picks one line ("l0")
+# or one blank-line-separated region ("r0") out of the block.
+EXAMPLES = {
+    (1, 1): [(0, "186276")],
+    (1, 2): [(0, "193050")],
+    (2, 1): [("obbvb", "16"), ("roygbv", "11"), ("vbgyor", "30"), ("vvvvvv", "35")],
+    (2, 2): [("rybryb", "32"), ("vrvbvg", "33"), ("groovyyoyo", "55"), ("roygbvroygbvroygbv", "103")],
+    (3, 1): [(0, "1"), (1, "1"), (2, "1"), (3, "1"), (4, "2"), (5, "2"), (6, "2"), (7, "2"), (8, "5"), (9, "30")],
+    (4, 1): [(0, "16"), (0, "3", "l0"), (0, "2", "l1"), (0, "5", "l2"), (0, "4", "l3"), (0, "1", "l4"), (0, "1", "l5")],
+    (5, 1): [(0, "4268")],
+    (6, 1): [(0, "6")],
+    (7, 1): [(0, "10185,13797")],
+    (8, 1): [(0, "dceacbed")],
+    (9, 1): [(0, "290521"), (5, "50104"), (6, "1853455")],
+    (10, 1): [(0, "48384"), (0, "28", "r0"), (0, "36", "r1"), (0, "48", "r2")],
+    (11, 1): [(0, "3545")],
+    (12, 1): [(0, "19472200")],
+}
+TEXT_ANSWER = {7, 8}
+SIGNED = {11}
+
+
+class Login(Exception):
+    pass
+
+
+def fetch(path, token=None):
+    """One polite request at a time."""
+    global last
+    time.sleep(max(0.0, last + 1.0 - time.monotonic()))
+    request = urllib.request.Request(SITE + path, headers={"User-Agent": "bloodpath-advent (personal, cached)"})
+    if token:
+        # Unredirected, so a redirect elsewhere never carries the cookie.
+        request.add_unredirected_header("Cookie", f"session={token}")
+    try:
+        with urllib.request.urlopen(request, timeout=20) as reply:
+            return reply.read().decode()
+    except urllib.error.HTTPError as error:
+        if token and error.code in (400, 401, 403, 500):
+            raise Login("Advent of Code did not accept the session cookie.")
+        raise
+    finally:
+        last = time.monotonic()
+
+
+def write(path, text, private=False):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temp = path.with_name(path.name + ".new")
+    with open(os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600 if private else 0o644), "w") as out:
+        out.write(text)
+    os.replace(temp, path)
+
+
+def signed_in(page):
+    return 'class="user"' in page
+
+
+def login():
+    token = os.environ.get("AOC_SESSION") or sys.stdin.readline()
+    token = token.strip().removeprefix("session=").rstrip(";")
+    if not re.fullmatch(r"[0-9a-fA-F]{32,256}", token):
+        raise Login("That does not look like a session cookie. Copy the long value of letters and digits.")
+    if not signed_in(fetch("", token)):
+        raise Login("Advent of Code did not accept that cookie. Sign in again and copy the new value.")
+    SESSION.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    write(SESSION, token, private=True)
+    print("Signed in")
+
+
+def released():
+    return sorted({int(n) for n in re.findall(rf'href="/{YEAR}/day/(\d+)"', fetch(""))})
+
+
+def plain(text):
+    return html.unescape(re.sub(r"<[^>]+>", "", text))
+
+
+def markdown(article):
+    """Just enough Markdown for the Bloodpath reader. Returns body and question."""
+    article = re.sub(r"<h2.*?</h2>", "", article, flags=re.S)
+    blocks = []
+
+    def prose(text):
+        # Inline code keeps its backticks. The reader has no nested marks.
+        text = re.sub(r"<code>(.*?)</code>", lambda m: "`" + re.sub(r"<.*?>", "", m[1]) + "`" if "`" not in m[1] else m[1], text, flags=re.S)
+        return " ".join(plain(text).split())
+
+    def keep(text):
+        blocks.append(text)
+        return f"\n\n\0{len(blocks) - 1}\0\n\n"
+
+    article = re.sub(r"<pre>(.*?)</pre>", lambda m: keep("```\n" + plain(m[1]).strip("\n") + "\n```"), article, flags=re.S)
+    article = re.sub(r"<li>(.*?)</li>", lambda m: keep("- " + prose(m[1])), article, flags=re.S)
+    article = re.sub(r"<p>(.*?)</p>", lambda m: keep(prose(m[1])), article, flags=re.S)
+    out = [blocks[int(n)] for n in re.findall(r"\0(\d+)\0", article)]
+    question = next((i for i in range(len(out) - 1, -1, -1) if out[i].rstrip().endswith("?")), len(out) - 1)
+    ask = out.pop(question)
+    # Pairs of asterisks mean emphasis in the reader. Puzzles use them literally.
+    return "\n\n".join(out).replace("**", "* *"), ask
+
+
+def articles(page):
+    return re.findall(r'<article class="day-desc">(.*?)</article>', page, re.S)
+
+
+def pick(pres, entry):
+    source, expected, *chunk = entry
+    text = pres[source] if isinstance(source, int) else source
+    if chunk:
+        kind, n = chunk[0][0], int(chunk[0][1:])
+        text = text.split("\n")[n] if kind == "l" else text.split("\n\n")[n]
+    return text.strip("\n"), expected
+
+
+def examples(day, part, arts):
+    first = [plain(p).strip("\n") for p in re.findall(r"<pre>(.*?)</pre>", arts[0], re.S)]
+    entries = EXAMPLES.get((day, part))
+    if entries:
+        return [pick(first, e) for e in entries], False
+    # Part two usually reuses the first example and ends with its new answer.
+    body = arts[part - 1]
+    marked = [plain(a or b) for a, b in re.findall(r"<em><code>(.*?)</code></em>|<code><em>(.*?)</em></code>", body, re.S)]
+    own = [plain(p).strip("\n") for p in re.findall(r"<pre>(.*?)</pre>", body, re.S)]
+    guess = pick(first, EXAMPLES[(day, 1)][0])[0] if (day, 1) in EXAMPLES else (first or own or [""])[0]
+    return ([(guess, marked[-1])] if marked and guess else []), True
+
+
+def literal(day, value):
+    return json.dumps(value) if day in TEXT_ANSWER or not re.fullmatch(r"-?\d+", value) else value
+
+
+def lesson(day, part, title, page, puzzle_input):
+    """Set up one part. Existing exercise and test files are left alone."""
+    here = ROOT / "modules" / f"day{day:02}" / f"part{part}"
+    arts = articles(page)
+    open_ = len(arts) >= part
+    kind = "str" if day in TEXT_ANSWER else "i64" if day in SIGNED else "u64"
+    link = f"{SITE}/day/{day}".removeprefix("https://")
+    steps = (f"Edit `solve` in exercise.blood. **Run tests** checks the examples, then runs your puzzle input and prints the answer.\n\n"
+             f"Enter it at {link}")
+    if open_:
+        body, question = markdown(arts[part - 1])
+        cases, guessed = examples(day, part, arts)
+        if part == 2:
+            # Part two builds on part one, so keep both in view.
+            first, asked = markdown(arts[0])
+            body = f"{body}\n\n## Part one\n\n{first}\n\n{asked}"
+        after = ", then choose **Sync** to unlock part two." if part == 1 else "."
+        text = f"{body}\n\n## Your turn\n\n{question}\n\n{steps}{after}\n"
+    else:
+        cases, guessed = [], False
+        text = "## Your turn\n\nPart two is still locked.\n\nSolve part one, enter its answer on the site, then choose **Sync** to bring part two here.\n"
+    write(here / "lesson.md", text)
+    write(here / "hint.md", "Work the smallest example by hand first. Write down what you had to remember between steps. That is usually the value or collection your loop needs.\n\n"
+          "Split the problem in two. Turn the text into data, then compute the answer from the data. Test each half on its own.\n")
+    write(here / "practice.md", f"Enter the printed answer at {link}\n\nThen try a case the examples miss. Add it to exercise_tests.blood.\n")
+    write(here / "solution.md", "Advent of Code has no published solution. Your passing code is the answer.\n")
+    rows = []
+    for old in here.glob("example*.txt"):
+        old.unlink()
+    for i, (sample, expected) in enumerate(cases):
+        name = "example.txt" if i == 0 else f"example{i + 1}.txt"
+        write(here / name, sample + "\n")
+        rows.append({"file": name, "input": sample + "\n", "expected": expected})
+    write(here / "cases.json", json.dumps(rows))
+    names = ", ".join(json.dumps(r["file"]) for r in rows)
+    tag = lambda n: f'"#day-{day}-part-{n}"'
+    write(here / "lesson.toml", f"""title = {json.dumps(title + ("" if part == 1 else " · Part two"), ensure_ascii=False)}
+difficulty = "advent"
+estimated_minutes = {30 if part == 1 else 20}
+type = "exercise"
+
+[knowledge]
+requires = [{tag(1) if part == 2 else ""}]
+teaches = [{tag(part)}]
+expands = []
+
+[content]
+lesson = "lesson.md"
+hint = "hint.md"
+solution = "solution.md"
+practice = "practice.md"
+
+[exercise]
+source = "exercise.blood"
+tests = "exercise_tests.blood"
+inputs = [{names}]
+""")
+    write(here / "package.blood", 'Package { name: "lab", entry: "lab.main" }\n')
+    write(here / "main.blood", """namespace lab
+
+// Prints the answer for your own puzzle input. Try: blood run --release
+pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
+    provide { std.sys.Host } {
+        let input = std.sys.Fs.read_text("../input.txt")?
+        std.sys.Stdio.write_out("${solve(input)}\\n")?
+    }
+    0
+}
+""")
+    code = here / "exercise.blood"
+    if not code.exists():
+        zero = '""' if kind == "str" else "0"
+        write(code, f"namespace lab\n\n// Day {day}, part {part}. The input is the whole file,\n// including its final newline.\npub fn solve(input: str) -> {kind} {{\n    {zero}\n}}\n")
+    tests = here / "exercise_tests.blood"
+    if not tests.exists() or LOCKED in tests.read_text():
+        if cases:
+            note = "// Guessed from the page. Check the example and answer against the puzzle.\n" if guessed else ""
+            body = "\n".join(f"""test "{r['file'].removesuffix('.txt')} gives {r['expected']}" {{
+    provide {{ std.sys.Host }} {{
+        assert solve(std.sys.Fs.read_text("{r['file']}")?) == {literal(day, r['expected'])}
+    }}
+}}
+""" for r in rows)
+            write(tests, f"namespace lab\n\n{note}{body}")
+        elif open_:
+            write(tests, 'namespace lab\n\n// No example answer was found on the page. Write one from the puzzle.\ntest "example" {\n    assert false\n}\n')
+        else:
+            write(tests, f'namespace lab\n\n{LOCKED} Finish part one, then sync.\ntest "part two is locked" {{\n    assert false\n}}\n')
+    write(here.parent / "input.txt", puzzle_input)
+
+
+def sync(days):
+    if not SESSION.exists():
+        raise Login("Sign in first.")
+    token = SESSION.read_text().strip()
+    failed = False
+    for day in days:
+        page_file, input_file = CACHE / f"day{day}.html", CACHE / f"input{day}.txt"
+        page = page_file.read_text() if page_file.exists() else ""
+        if len(articles(page)) < 2:
+            page = fetch(f"/day/{day}", token)
+            if not signed_in(page):
+                raise Login("Your Advent of Code login has expired.")
+            write(page_file, page)
+        if not input_file.exists():
+            write(input_file, fetch(f"/day/{day}/input", token))
+        title = plain(re.search(r"--- Day \d+: (.*?) ---", page)[1])
+        for part in (1, 2):
+            lesson(day, part, title, page, input_file.read_text())
+        write(ROOT / "modules" / f"day{day:02}" / "module.toml",
+              f'title = {json.dumps(f"Day {day} · {title}", ensure_ascii=False)}\ndescription = "Two stars."\nlessons = ["part1", "part2"]\n')
+        print(f"Day {day} · {title} · {'both parts' if len(articles(page)) > 1 else 'part one'}", flush=True)
+    ready = sorted(p.parent.name for p in (ROOT / "modules").glob("day*/module.toml"))
+    write(ROOT / "course.toml", f'title = "Advent of Code {YEAR}"\nlanguage = "blood"\nversion = "{YEAR}"\nmodules = {json.dumps(ready)}\n')
+
+
+def main(args):
+    try:
+        if args == ["--login"]:
+            login()
+        elif args == ["--list"]:
+            print("\n".join(map(str, released())))
+        elif all(re.fullmatch(r"[1-9]\d?", a) for a in args):
+            sync([int(a) for a in args] or released())
+        else:
+            print(__doc__.strip())
+            return 2
+    except Login as error:
+        print(error, file=sys.stderr)
+        return 3
+    except (urllib.error.URLError, TimeoutError) as error:
+        print(f"Could not reach Advent of Code. {getattr(error, 'reason', error)}", file=sys.stderr)
+        return 1
+    return 0
+
+
+sys.exit(main(sys.argv[1:]))

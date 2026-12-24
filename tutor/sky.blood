@@ -1,0 +1,190 @@
+namespace tutor
+
+// Static halftone plates are uploaded once. Only the moving instruments use
+// the canvas stroke buffer. Coordinates are in a 630 by 220 point viewport.
+priv fn globe(x: f32, y: f32, phase: f32) -> f32 {
+    let r = x*x+y*y
+    if r > 1.0 { return 0.0 }
+    let z = std.f32.sqrt(1.0-r)
+    let light = z*std.f32.cos(phase)-x*std.f32.sin(phase)-y*0.28
+    let relief = std.f32.sin(18.0*x+5.0*y)*std.f32.sin(22.0*y-4.0*z)
+    let pit = (x+0.35)*(x+0.35)+(y+0.2)*(y+0.2)
+    let rim: f32 = if pit < 0.032 { -0.39 } else if pit < 0.047 { 0.22 } else { 0.0 }
+    0.055+std.num.max(0.0,light)*(0.78+relief*0.16+rim)
+}
+
+priv fn plate(sky: Sky, x: f32, y: f32) -> f32 {
+    match sky {
+        .Console | .Inventory | .Clock | .Gauge | .Winter => 0.0
+        .Scanner => scanner_light(x+315.0,y+110.0)
+        .Stars => {
+            let u = x/220.0
+            let v = (y+x*0.21)/56.0
+            let r = std.f32.sqrt(u*u+v*v)
+            let arm = u*std.f32.cos(6.0*r)+v*std.f32.sin(6.0*r)
+            0.8/(1.0+32.0*r*r)+0.36*std.num.max(0.0,1.0-r)/(1.0+42.0*arm*arm)
+        }
+        .Lock => lunar_surface((x-237.0)/61.0,(y+22.0)/61.0)
+        .Radio => globe((x+197.0)/78.0,y/78.0,0.85)
+    }
+}
+
+priv fn sky_pixels(sky: Sky) -> Vec<u8> {
+    let pixels = Vec.with_capacity<u8>(630*220*4)
+    let seed: u64 = 97
+    for y in 0..220 {
+        for x in 0..630 {
+            seed = (seed*48271)%2147483647
+            let brightness = plate(sky,x.to_f32()-315.0,y.to_f32()-110.0)
+            let tone = if brightness > 0.0 { halftone(x,y,brightness) } else if seed%701 == 0 { 150u8 } else { 9u8 }
+            if sky is .Lock {
+                let wall = hull(x.to_f32(),y.to_f32())
+                if wall >= 0.0 { tone = halftone(x,y,wall) }
+
+            }
+            pixels.push(tone)
+            pixels.push(tone)
+            pixels.push(tone)
+            pixels.push(255)
+        }
+    }
+    move pixels
+}
+
+priv fn beam(mut c: ui.canvas.Ctx, x: f32, y: f32, a: f32, b: f32, width: f32, ink: ui.Color) {
+    scaled_beam(mut c,c.bounds.w/630.0,x,y,a,b,width,ink)
+}
+
+priv fn scaled_beam(mut c: ui.canvas.Ctx, z: f32, x: f32, y: f32, a: f32, b: f32, width: f32, ink: ui.Color) {
+    c.line(ui.canvas.Pt.new(x*z,y*z),ui.canvas.Pt.new(a*z,b*z),ui.canvas.StrokeStyle { width: width*z, ink, caps: 1 })
+}
+
+priv fn target(mut c: ui.canvas.Ctx, x: f32, y: f32, r: f32) {
+    let z = c.bounds.w/630.0
+    c.arc(ui.canvas.Pt.new(x*z,y*z),r*z,0.0,6.283,ui.canvas.StrokeStyle { width: 1.6*z, ink: accent() })
+    for k in [-1.0f32,1.0] {
+        beam(mut c,x+k*(r-4.0),y,x+k*(r+6.0),y,1.5,accent())
+        beam(mut c,x,y+k*(r-4.0),x,y+k*(r+6.0),1.5,accent())
+    }
+}
+
+priv fn instruments(mut c: ui.canvas.Ctx, d: Demo, index: u64, t: f32) {
+    let frame = d.frames[index]
+    if frame.duration is .Some(interval) { time_ticks(mut c,interval,step_phase(t,index)); return }
+    let pulse = std.f32.sin(t*4.0)
+    let color = if frame.lit { accent() } else { grey(232) }
+    match d.sky {
+        .Winter => garland(mut c,d,index,t)
+        .Console => panel_art(mut c,frame.panel,step_phase(t,index))
+        .Inventory => {
+            // Light the target slots in pairs, one per rack. The return
+            // value gives a total, so never infer operands from the source.
+            if d.cargo is .Rack {
+                let n = std.num.min(frame.count*5,frame.counted ?? 0)
+                let phase = if frame.observed { step_phase(t,index)*16.0 } else { 22.0 }
+                for i in 0..n {
+                    let x = 315.0+((i%frame.count).to_f32()-(frame.count.to_f32()-1.0)*0.5)*102.0
+                    let y = 83.0+(i/frame.count).to_f32()*13.0
+                    let fill = smooth_unit((phase-i.to_f32())/2.0)
+                    if fill > 0.0 {
+                        beam(mut c,x-27.0,y,x-27.0+54.0*fill,y,5.0,accent())
+                        beam(mut c,x-26.0,y,x-25.0,y,2.0,grey(244))
+                    }
+                }
+                return
+            }
+            if frame.observed && d.cargo is .Stock && frame.has_boxes {
+                for box in 0..frame.count {
+                    let x = 315.0+(box.to_f32()-(frame.count.to_f32()-1.0)*0.5)*102.0
+                    let progress = smooth_unit(step_phase(t,index)*3.0-box.to_f32()*0.25)
+                    beam(mut c,x-38.0,176.0,x-38.0+76.0*progress,176.0,2.0,accent())
+                }
+                return
+            }
+            if frame.counted.is_some() && !(d.cargo is .Sensor) || frame.observed && d.cargo is .Stock {
+                let total: u64 = match d.cargo { .Crate => (frame.count-1)*3+2, .Stock => 18, _ => frame.count*4 }
+                let reported = std.num.min(22u64,frame.counted ?? (std.num.parse_u64(frame.result) ?? 0))
+                for i in 0..std.num.max(total,reported) {
+                    let x = 315.0+(i.to_f32()-total.to_f32()*0.5)*17.0
+                    if i < total { beam(mut c,x,191.0,x+12.0,191.0,3.0,grey(186)) }
+                    if i < reported { beam(mut c,x,199.0,x+12.0,199.0,3.0,accent()) }
+                }
+            }
+            if !(d.cargo is .Stock) || frame.observed { return }
+            if frame.count == 0 { beam(mut c,305.0,110.0,325.0,110.0,1.0,grey(120)); return }
+            let x = 315.0+(frame.count.to_f32()-1.0)*51.0
+            beam(mut c,x-40.0,177.0,x+40.0,177.0,2.0,accent())
+            beam(mut c,x-40.0,177.0,x-40.0,170.0+pulse,2.0,accent())
+            beam(mut c,x+40.0,177.0,x+40.0,170.0+pulse,2.0,accent())
+        }
+        .Clock => {
+            let units = frame.minutes ?? (std.num.parse_u64(frame.result.replace("Trip: ","").replace(" min","")) ?? 0)
+            let rest = units%60
+            if frame.observed {
+                let n = std.num.min(6u64,units/60+if rest > 0 { 1u64 } else { 0u64 })
+                clocks(mut c,n,rest.to_f32()*1.62/60.0*std.num.min(1.0,step_phase(t,index)*2.0))
+            } else { clocks(mut c,frame.count,t) }
+        }
+        .Gauge => {
+            if frame.threshold is .Some(minimum) {
+                let x = (std.num.clamp(minimum,9,16)-9).to_f32()*90.0
+                let edge = std.num.clamp(x,2.0,628.0)
+                beam(mut c,edge,14.0,edge,199.0,2.0,accent())
+            }
+            for i in 0..7 {
+                let x = 45.0+90.0*i.to_f32()
+                let high = if d.frames[i].lit { 69.0f32 } else { 144.0f32 }
+                let tone = if i == index { accent() } else { grey(182) }
+                for j in 0..14 {
+                    let u = x-26.0+j.to_f32()*4.0
+                    beam(mut c,u,high,u,181.0,1.5,tone)
+                }
+                beam(mut c,x-27.0,high,x+27.0,high,3.0,tone)
+                if i == index { target(mut c,x,high-21.0,11.0+pulse) }
+            }
+        }
+        .Stars => {
+            let ys: Vec<f32> = [140.0,61.0,155.0,93.0,43.0]
+            let step = 630.0/d.frames.len().to_f32()
+            for i in 0..d.frames.len() {
+                let x = step*(i.to_f32()+0.5)
+                let y = ys[i]
+                if i > 0 { beam(mut c,x-step,ys[i-1],x,y,1.2,if i <= index && (!d.frames[i].observed || d.frames[i].lit) { accent() } else { grey(78) }) }
+                let r = 8.0+2.0*std.f32.sin(t*3.0+i.to_f32())
+                if d.frames[i].reading is .Some(n) {
+                    let span = std.num.clamp(n,-30,30).to_f32()
+                    if d.count_meter { span = std.num.clamp(n,0,5).to_f32()*6.0 }
+                    beam(mut c,x+25.0,y,x+25.0,y-span,4.0,accent())
+                }
+                beam(mut c,x-r,y,x+r,y,1.5,grey(254))
+                beam(mut c,x,y-r,x,y+r,1.5,grey(254))
+                beam(mut c,x,y,x+0.1,y,6.0,grey(254))
+                if i == index { target(mut c,x,y,18.0+pulse) }
+            }
+        }
+        .Scanner => scan_rails(mut c,frame.lit,step_phase(t,index))
+        .Lock => airlock(mut c,frame.lit,t)
+        .Radio => {
+            target(mut c,148.0,93.0,16.0+pulse)
+            for i in 0..5 {
+                let r = 75.0+i.to_f32()*63.0+12.0*pulse
+                let z = c.bounds.w/630.0
+                c.arc(ui.canvas.Pt.new(148.0*z,93.0*z),r*z,-0.22,0.32,ui.canvas.StrokeStyle { width: 2.0*z, ink: if frame.lit { color } else { grey(63) } })
+            }
+            let y = 110.0+7.0*pulse
+            beam(mut c,511.0,y,589.0,y,20.0,grey(114))
+            for i in 0..10 {
+                let x = 512.0+i.to_f32()*8.0
+                beam(mut c,x,y-10.0,x,y+10.0,1.0,grey(12))
+            }
+            beam(mut c,550.0,y-12.0,550.0,y+12.0,21.0,grey(238))
+            target(mut c,550.0,y,26.0)
+            if frame.reading is .Some(n) {
+                for j in 0..std.num.clamp(n,0,30).to_u64() {
+                    let x = 210.0+j.to_f32()*9.0
+                    beam(mut c,x,196.0,x,203.0,3.0,accent())
+                }
+            }
+        }
+    }
+}
