@@ -25,4 +25,4 @@ The lesson timeline layers a noninteractive trail beneath its clickable stars. S
 
 ## Success spill
 
-`spill.blood` draws the blood that runs down the workspace after a passing test run, and the dripping Next lesson stamp. `spill_pixels(frame, seed)` is deterministic. It pours a sheet and 23 drips, then dries them from the top through the shared halftone screen. One window-owned texture is redrawn per frame, and the overlay uses `blocks_input: false`. Changing lessons stops it. Keep it for passing a lesson so it stays a reward.
+`spill.blood` draws the blood that runs down the workspace after a passing test run, and the dripping Next lesson stamp. `spill_pixels(frame, seed)` is deterministic. It pours a sheet and 23 drips, then dissolves them from the top. Shading and drying both use the winter scenes' 8 by 8 ordered dither (`frost`). `blood_ink` mixes four reds on that grid, for the spill and the stamp alike. Keep the band behind the stamp's label flat so it stays easy to read. One window-owned texture is redrawn per frame, and the overlay uses `blocks_input: false`. Changing lessons stops it. Keep it for passing a lesson so it stays a reward.

@@ -21,9 +21,28 @@ Read tutor/ILLUSTRATIONS.md and tutor/PRINT_UI.md first. Identify the closest ex
 
 - For paired quantities use print_meter with .Reference and .Observed, a shared denominator and exact text. Place any ticks with meter_position. See tutor/duration.blood.
 - Supply sample labels to demo_view. Its sample_stars uses the header constellation, active stamp, seek and playback. Compare a native screenshot with the header. Check the bright approach, full-size beacon, short red scatter and empty space after a measured result. A straight wire with a small point misses this effect. Use print_trail for connections, cargo_view for grouped inventory, and the scanner for keep/discard decisions.
-- If a piece lacks a state, extend it in place and exercise the old and new callers. For genuinely new geometry use the existing halftone, lighting, palette and motion clock. Keep static textures in PrintKit or the existing plate cache.
+- If a piece lacks a state, extend it in place and exercise the old and new callers. For genuinely new geometry use the existing halftone or pixel dither, lighting, palette and motion clock. Keep static textures in PrintKit or the existing plate cache.
 
 In review, identify the shared pieces, explain any new primitive, and compare both modes at zero, a near miss and the largest supported value. Check that units, marker centers and text agree. Flag copied drawing logic and a local style that would drift from the other lessons.
+
+## Shade with the pixel dither
+
+The course has two print screens. Choose one for each drawn object and keep it for every frame.
+
+- `halftone` in tutor/halftone.blood is the rotated dot screen. Use it for lesson instruments, trails, beacons and anything that sits beside them.
+- `frost` in tutor/winter.blood is an 8 by 8 ordered dither on a square pixel grid. Use it for pixel figures, blood, chunky buttons and dissolves. See the winter scenes and tutor/spill.blood.
+
+For a dithered surface:
+
+1. Work in cells. Draw 2 by 2 point cells for art shown at its own size, and pass the cell's column and row to `frost`. Passing raw pixel coordinates makes the pattern too fine to see.
+2. Compute one shade from zero to one, from depth, a light direction or distance to an edge. Pick the two neighbouring inks around it and let `frost` choose between them, as `blood_ink` does. Mixing distant inks looks like noise. Reuse `blood_ink` for anything made of blood.
+3. To fade or dry something, lower the tone passed to `frost` and make the cells that fail transparent. Keep the remaining cells opaque. Partial alpha blurs the grid.
+4. Anchor the pattern to the texture so it holds still while the shape moves through it. Random grain per frame flickers.
+5. Keep the band behind a label in one flat ink and put the dither at the edges, as `next_pixels` does. Dots behind small text make it hard to read. Check the hover state too.
+
+Dither carries shading only. Never make a learner read a value from dot density. Give it a position, length or number as well.
+
+Test that the average ink rises with the shade, that a fade ends fully clear and that the same inputs give the same pixels. The tests in tutor/spill.blood show each one. Then enlarge a native screenshot with nearest-neighbour scaling and check for even cells and a readable label.
 
 ## Animate a change in position
 

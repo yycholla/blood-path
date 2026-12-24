@@ -112,6 +112,20 @@ priv fn spill_field(frame: u64, seed: u64) -> Vec<f32> {
     move field
 }
 
+// Four inks, mixed on the winter scenes' ordered pixel grid. Shade runs from
+// zero (nearly black) to one (wet light).
+priv fn blood_ink(col: u64, row: u64, shade: f32) -> (u8,u8,u8) {
+    let level = std.num.clamp(shade,0.0,1.0)*3.0
+    let base = std.num.min(2,level.to_u64())
+    let step = if frost(col,row,level-base.to_f32()) { base+1 } else { base }
+    match step {
+        0 => (72,2,16)
+        1 => (146,6,32)
+        2 => (226,18,52)
+        _ => (255,92,112)
+    }
+}
+
 priv fn spill_pixels(frame: u64, seed: u64) -> Vec<u8> {
     let field = spill_field(frame,seed)
     let t = frame.to_f32()*0.03
@@ -122,18 +136,15 @@ priv fn spill_pixels(frame: u64, seed: u64) -> Vec<u8> {
         row.clear()
         for x in 0..SPILL_W {
             let depth = field[y*SPILL_W+x]
-            let grain = print_noise(x,y,7)
-            // The sheet dries from the top down through the shared dot screen.
+            // The sheet dissolves from the top down, one dither rank at a time.
             let left = std.num.clamp(1.0+0.6*y.to_f32()/SPILL_H.to_f32()-dry*1.75,0.0,1.0)
-            let wet = depth > 0.0 && (left >= 1.0 || halftone(x,y,left*left*0.9) > 110)
-            let rim = depth < 0.3
-            let ragged = depth < 0.12 && grain%5 == 0
-            // Wet light catches one side of each drip.
-            let side = x > 1 && depth > 0.38 && depth < 0.72 && field[y*SPILL_W+x-1] < depth && grain%3 != 0
-            let red: u8 = if side { 255 } else if rim { (148+grain%18).to_u8() } else { (218+grain%18).to_u8() }
-            let green: u8 = if side { 84 } else if rim { 4 } else { (12+grain%12).to_u8() }
-            let blue: u8 = if side { 108 } else if rim { 28 } else { (44+grain%14).to_u8() }
-            let alpha: u8 = if !wet || ragged { 0 } else { 255 }
+            let wet = depth > 0.0 && frost(x,y,std.num.min(depth*7.0,1.0)*left*1.02)
+            // Light from the left rounds each drip.
+            let west = if x > 0 { field[y*SPILL_W+x-1] } else { depth }
+            let east = if x+1 < SPILL_W { field[y*SPILL_W+x+1] } else { depth }
+            let shade = 0.16+0.62*depth+std.num.clamp((east-west)*0.8,-0.3,0.3)
+            let (red,green,blue) = blood_ink(x,y,shade)
+            let alpha: u8 = if wet { 255 } else { 0 }
             for _ in 0..2 {
                 row.push(red)
                 row.push(green)
@@ -146,7 +157,7 @@ priv fn spill_pixels(frame: u64, seed: u64) -> Vec<u8> {
     move pixels
 }
 
-// The Next lesson stamp has the same worn ink, still dripping.
+// The Next lesson stamp uses the same dithered blood, still dripping.
 priv const NEXT_W: u64 = 228
 priv const NEXT_H: u64 = 62
 priv const NEXT_INK: u64 = 42
@@ -158,7 +169,6 @@ priv fn next_pixels(bright: bool) -> Vec<u8> {
             // Two-point cells, matching the toolbar stamp's chipped edge.
             let cx = x/2
             let cy = y/2
-            let grain = print_noise(cx,cy,19)
             let side = std.num.min(cx,NEXT_W/2-1-cx)
             let cut = print_noise(cx/9,3,19)%2+print_noise(cx/3,5,22)%2
             let ink = y < NEXT_INK && cy >= cut && side >= print_noise(cx/60,cy/3,19)%2
@@ -169,10 +179,16 @@ priv fn next_pixels(bright: bool) -> Vec<u8> {
             let off = if cx > mid { cx-mid } else { mid-cx }
             let wide: u64 = if cy < NEXT_INK/2+1 { 2 } else { 1 }
             let run = slot < 8 && y >= NEXT_INK && cy < reach && off <= wide
-            let red = if bright { 255 } else { 223+grain%15 }
-            pixels.push(red.to_u8())
-            pixels.push(if bright { 48 } else { (12+grain%12).to_u8() })
-            pixels.push(if bright { 74 } else { (48+grain%14).to_u8() })
+            // Flat behind the label. The dither lights the top edge and shades
+            // the ends and foot.
+            let ends = 1.0-smooth_unit(side.to_f32()/20.0)
+            let foot = smooth_unit((cy.to_f32()-13.0)/9.0)
+            let top = 1.0-smooth_unit(cy.to_f32()/6.0)
+            let glow = if bright { 0.334 } else { 0.0 }
+            let (red,green,blue) = blood_ink(cx,cy,0.667+glow+0.26*top-0.42*ends-0.34*foot)
+            pixels.push(red)
+            pixels.push(green)
+            pixels.push(blue)
             pixels.push(if ink || run { 255 } else { 0 })
         }
     }
@@ -235,6 +251,20 @@ test "a spill falls, dries completely and is reproducible" {
     assert count[3] == 0
     assert spill_pixels(20,5) == spill_pixels(20,5)
     assert spill_pixels(20,5) != spill_pixels(20,6)
+}
+
+test "blood mixes only neighbouring inks and darkens evenly" {
+    let last: u64 = 0
+    for tone in 0..=12u64 {
+        let sum: u64 = 0
+        for y in 0..8u64 { for x in 0..8u64 {
+            let (red,_,_) = blood_ink(x,y,tone.to_f32()/12.0)
+            assert red == 72 || red == 146 || red == 226 || red == 255
+            sum += red.to_u64()
+        } }
+        assert sum >= last
+        last = sum
+    }
 }
 
 test "a new spill cancels the last one and stops scheduling when dry" {

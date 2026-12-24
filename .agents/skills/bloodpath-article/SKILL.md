@@ -38,7 +38,7 @@ Read “Checking a technique” in the course README.md and inspect tutor/techni
 
 ## Connect the article to the illustration
 
-For a visual example, consult tutor/ILLUSTRATIONS.md and the bloodpath-example skill. Reuse the same scene, labels, units and selectable inputs in the explanation. Ask for a prediction the reader can check in My Code. When the scene needs another state, extend its shared component and verify both modes.
+For a visual example, consult tutor/ILLUSTRATIONS.md and the bloodpath-example skill. Reuse the same scene, labels, units and selectable inputs in the explanation. Ask for a prediction the reader can check in My Code. When the scene needs another state, extend its shared component and verify both modes. For shaded pixel art, follow “Shade with the pixel dither” in bloodpath-example instead of inventing a texture.
 
 ## Verify
 
