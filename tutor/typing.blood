@@ -105,12 +105,12 @@ priv fn escaped(line: str, at: u64) -> bool {
 priv fn pairs_at(line: str, at: u64, open: u8) -> bool {
     let before: u8 = if at > 0 { line.byte(at-1) } else { ' ' }
     // A string can still open an interpolation.
-    if !in_code(line,at) { if open != '{' || before != '$' || escaped(line,at-1) { return false } }
-    if (open == '"' || open == '\'') && (before == open || name_byte(before)) { return false }
+    if !complete.in_code(line,at) { if open != '{' || before != '$' || escaped(line,at-1) { return false } }
+    if (open == '"' || open == '\'') && (before == open || complete.name_byte(before)) { return false }
     if at == line.len() { return true }
     match line.byte(at) {
         ' ' | ')' | ']' | '}' | ',' | ';' => true
-        '"' => !in_code(line,at)
+        '"' => !complete.in_code(line,at)
         _ => false
     }
 }
@@ -135,7 +135,7 @@ priv fn type_into(mut f: ui.TextField, change: ui.FieldChange, prose: bool) {
     }
     if lo == hi && !prose {
         // in_code counts a character literal as code, so ' closes there.
-        let code = in_code(f.value,lo)
+        let code = complete.in_code(f.value,lo)
         let ends = match key {
             '"' => !code && !escaped(f.value,lo)
             '\'' => code && !escaped(f.value,lo)
@@ -162,7 +162,7 @@ priv fn in_prose(s: Desk, row: u64, at: u64) -> bool {
     let here = offset+at
     if here == 0 || here >= s.syntax.colors.len() { return false }
     let kind = s.syntax.colors[here]
-    kind == s.syntax.colors[here-1] && (kind == 2 || kind == 4) && in_code(s.lines[row].value,at)
+    kind == s.syntax.colors[here-1] && (kind == 2 || kind == 4) && complete.in_code(s.lines[row].value,at)
 }
 
 // Start a line at the caret. Between brackets, the closing one gets its own line.

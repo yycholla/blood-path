@@ -1,0 +1,198 @@
+namespace complete
+
+// Completion and type hints for Blood source, for any editor. It reads the
+// text alone, so half-typed code is fine and no compiler has to run.
+
+// A name to offer and its signature, type or kind. An empty detail marks a module.
+pub struct Entry { pub label: str, pub detail: str }
+
+pub struct List {
+    // Where the word being finished begins, in bytes.
+    pub start: u64 = 0
+    pub entries: Vec<Entry> = []
+}
+
+// Kinds of byte: 0 is code, 2 a comment, 4 a string and 5 the end of one.
+pub struct Source {
+    pub text: str = ""
+    priv kinds: Vec<u8> = []
+    // Comments and strings blanked, then the package's other files.
+    priv known: str = ""
+}
+
+priv const COMMENT: u8 = 2
+priv const STRING: u8 = 4
+priv const CLOSED: u8 = 5
+
+priv fn prose(kind: u8) -> bool { kind == COMMENT || kind == STRING }
+
+// The library index: one name, a tab and a signature on each line.
+pub fn library(text: str) -> Vec<Entry> {
+    let out: Vec<Entry> = []
+    for line in text.lines() {
+        let tab = line.find("\t") ?? continue
+        out.push(Entry { label: line[0..tab].clone(), detail: line[tab+1..line.len()].clone() })
+    }
+    out
+}
+
+// Read one file. Pass the rest of its package to know the types declared there.
+pub fn read(text: str, package: str) -> Source {
+    let kinds = scan(text)
+    let known = masked(text,kinds)
+    if !package.is_empty() {
+        known.push("\n")
+        known.push(masked(package,scan(package)))
+    }
+    Source { text: text.clone(), kinds: move kinds, known: move known }
+}
+
+// The lexer's stack holds LINE or BLOCK for an open string, and OPEN plus the
+// number of unclosed braces for code inside one.
+priv const LINE: u64 = 1
+priv const BLOCK: u64 = 2
+priv const OPEN: u64 = 10
+
+priv fn scan(text: str) -> Vec<u8> {
+    let kinds = Vec.filled<u8>(text.len(),0u8)
+    let stack: Vec<u64> = []
+    let n = text.len()
+    let i: u64 = 0
+    while i < n {
+        let c = text.byte(i)
+        let top = if stack.is_empty() { OPEN } else { stack[stack.len()-1] }
+        if c == 10 {
+            if top == BLOCK { kinds[i] = STRING }
+            // An unfinished string ends with its line.
+            let keep = for j in 0..stack.len() { if stack[j] == LINE { break j } } else { stack.len() }
+            while stack.len() > keep { let _ = stack.pop() ?? 0 }
+            i += 1
+        } else if top == LINE || top == BLOCK {
+            let next = if i+1 < n { text.byte(i+1) } else { 0u8 }
+            if c == 92 || (c == 36 && next == 36) {
+                kinds[i] = STRING
+                if next != 0 && next != 10 { kinds[i+1] = STRING }
+                i += if next == 10 { 1 } else { 2 }
+            } else if c == 36 && next == 123 {
+                stack.push(OPEN+1)
+                i += 2
+            } else if c == 36 && name_byte(next) && !(next >= 48 && next <= 57) {
+                i = name_end(text,i+1)
+            } else if c == 34 && (top == LINE || quotes(text,i) >= 3) {
+                let size: u64 = if top == LINE { 1 } else { 3 }
+                for j in i..i+size { kinds[j] = CLOSED }
+                let _ = stack.pop() ?? 0
+                i += size
+            } else { kinds[i] = STRING; i += 1 }
+        } else if c == 47 && i+1 < n && text.byte(i+1) == 47 {
+            while i < n && text.byte(i) != 10 { kinds[i] = COMMENT; i += 1 }
+        } else if c == 34 {
+            let size: u64 = if quotes(text,i) >= 3 { 3 } else { 1 }
+            for j in i..i+size { kinds[j] = STRING }
+            stack.push(if size == 3 { BLOCK } else { LINE })
+            i += size
+        } else if c == 39 {
+            // A character, or a lone quote still being typed.
+            let end = i+1
+            while end < n && text.byte(end) != 39 && text.byte(end) != 10 { end += if text.byte(end) == 92 { 2 } else { 1 } }
+            end = std.num.min(end,n)
+            for j in i..end { kinds[j] = STRING }
+            if end < n && text.byte(end) == 39 { kinds[end] = CLOSED; end += 1 }
+            i = end
+        } else if c == 114 && raw_open(text,i) is .Some(hashes) {
+            // Raw text has no escapes, and ends at a quote with as many marks.
+            let end = i+hashes+2
+            while end < n && !(text.byte(end) == 34 && marks(text,end+1) >= hashes) { end += 1 }
+            for j in i..std.num.min(end,n) { kinds[j] = STRING }
+            for j in std.num.min(end,n)..std.num.min(end+hashes+1,n) { kinds[j] = CLOSED }
+            i = std.num.min(end+hashes+1,n)
+        } else if name_byte(c) { i = name_end(text,i) }
+        else {
+            if top > OPEN {
+                let last = stack.len()-1
+                if c == 123 { stack[last] += 1 }
+                if c == 125 { if top == OPEN+1 { let _ = stack.pop() ?? 0 } else { stack[last] -= 1 } }
+            }
+            i += 1
+        }
+    }
+    kinds
+}
+
+priv fn quotes(text: str, from: u64) -> u64 {
+    let i = from
+    while i < text.len() && text.byte(i) == 34 { i += 1 }
+    i-from
+}
+
+priv fn marks(text: str, from: u64) -> u64 {
+    let i = from
+    while i < text.len() && text.byte(i) == 35 { i += 1 }
+    std.num.max(i,from)-from
+}
+
+// How many marks open raw text at r"..." or r#"..."#, as opposed to r#name.
+priv fn raw_open(text: str, i: u64) -> Option<u64> {
+    let n = marks(text,i+1)
+    let at = i+1+n
+    if at < text.len() && text.byte(at) == 34 { .Some(n) } else { .None }
+}
+
+// Comments become spaces and strings become runs of quotes. Offsets stay put.
+priv fn masked(text: str, kinds: [u8]) -> str {
+    let out = std.bytes.Bytes.with_capacity(text.len())
+    let mark: u8 = 34
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        let kind = kinds[i]
+        // A character counts as a number.
+        if kind == STRING && (i == 0 || kinds[i-1] != STRING) { mark = if c == 39 { 48 } else { 34 } }
+        out.push_byte(if c == 10 { c } else if kind == COMMENT || c >= 128 && kind == 0 { 32 } else if kind != 0 { mark } else { c })
+    }
+    out.to_str() ?? ""
+}
+
+pub fn one_of(words: str, word: str) -> bool {
+    for w in words.split(" ") { if w == word { return true } }
+    false
+}
+
+pub fn name_byte(c: u8) -> bool {
+    c == 95 || (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
+}
+
+priv fn begins(word: str, typed: str) -> bool {
+    if typed.len() > word.len() { return false }
+    for i in 0..typed.len() {
+        let a = word.byte(i)
+        let b = typed.byte(i)
+        if a >= 65 && a <= 90 { a += 32 }
+        if b >= 65 && b <= 90 { b += 32 }
+        if a != b { return false }
+    }
+    true
+}
+
+// Whether a caret in one line sits in code. Code inside ${...} counts.
+pub fn in_code(line: str, caret: u64) -> bool {
+    let quoted = false
+    let depth: u64 = 0
+    let i: u64 = 0
+    while i < caret {
+        let c = line.byte(i)
+        if quoted {
+            if c == 92 { i += 1 }
+            else if c == 34 { quoted = false }
+            else if c == 36 && i+1 < caret && line.byte(i+1) == 123 { depth += 1; quoted = false; i += 1 }
+        } else if c == 39 {
+            // A character literal can hold a quote.
+            let end = i+1
+            while end < line.len() && line.byte(end) != 39 { if line.byte(end) == 92 { end += 1 }; end += 1 }
+            i = end
+        } else if c == 34 { quoted = true }
+        else if c == 125 && depth > 0 { depth -= 1; quoted = true }
+        else if c == 47 && i+1 < caret && line.byte(i+1) == 47 { return false }
+        i += 1
+    }
+    !quoted
+}

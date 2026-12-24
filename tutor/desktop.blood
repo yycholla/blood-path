@@ -83,7 +83,7 @@ priv struct Desk {
     priv test_file: Reference = Reference {}
     priv answer: Reference = Reference {}
     priv pairs: Vec<Pair> = []
-    priv index: Vec<Suggestion> = []
+    priv index: Vec<complete.Entry> = []
     priv hints: Completion = Completion {}
     priv client: Client = Client {}
     priv tick: u64 = 0
@@ -613,7 +613,7 @@ priv fn update(mut s: Desk, move msg: Action, move cmds: ui.Cmds<Action>) -> ui.
         s.syntax = highlight(current)
         if s.compare { s.pairs = align_changes(current,s.answer.syntax.text) }
     }
-    if typing is .Some(i) && !s.tests && !s.compare { s.hints = suggest(s.lines,s.syntax,s.index,i,asked) }
+    if typing is .Some(i) && !s.tests && !s.compare { s.hints = suggest(s.lines,s.syntax.text,s.index,i,asked) }
     if !s.busy && !s.run.active && current != s.saved && s.status != "Conflict" {
         s.status = "Unsaved edits"
         s.success = false
@@ -688,7 +688,7 @@ priv fn desktop(mut window: ui.Window, mut size: ui.Size, mut state: Desk, demo:
     // assets/render-mark exports the launcher artwork without its background.
     let logo = std.sys.Fs.read("${state.root}/assets/blood.rgba") ?? Vec.new<u8>()
     if logo.len() == 120*96*4 { state.print.logo = window.upload_image(logo,120,96) }
-    state.index = parse_index(read("${state.root}/assets/std-index.tsv"))
+    state.index = complete.library(read("${state.root}/assets/std-index.tsv"))
     state.host = window.host_handle()
     if actor(state.player) is .Some(pose) { state.suit = window.upload_image(suit_pixels(state.player,pose),80,80) }
     state.casing = window.upload_image(casing_pixels(),190,102)

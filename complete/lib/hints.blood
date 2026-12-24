@@ -1,0 +1,82 @@
+namespace complete
+
+// The type of a value whose line does not say it.
+pub struct Hint {
+    pub line: u64
+    // The column just after the name, in bytes.
+    pub column: u64
+    pub name: str
+    pub kind: str
+}
+
+// Names the scan passes over because they never name a new value.
+priv fn nameable(word: str) -> bool {
+    let c = word.byte(0)
+    word != "_" && !(c >= 48 && c <= 57) && !(c >= 65 && c <= 90) && !one_of("let mut move for in is if else match return true false try catch fn",word)
+}
+
+// Whether the name at i is introduced there without a written type.
+priv fn introduced(text: str, start: u64, i: u64, end: u64) -> bool {
+    let before = text[start..i].trim()
+    let after = text[end..text.len()].trim()
+    for word in ["mut","move"] { if ends_word(before,word) { before = before[0..before.len()-word.len()].trim() } }
+    if ends_word(before,"let") { return after.starts_with("=") }
+    if ends_word(before,"for") { return after.starts_with("in ") }
+    if after.starts_with("=>") { return before.ends_with("{") }
+    if !before.ends_with("(") && !before.ends_with(",") && !before.ends_with("{") { return false }
+    if !after.starts_with(",") && !after.starts_with(")") && !after.starts_with("}") { return false }
+    let open = opener(text,start,i) ?? return false
+    let close = closing(text,open)
+    if close >= text.len() { return false }
+    // .Some(x) can also build a value. A pattern has one of these around it.
+    let head = text[start..open].trim()
+    let v = head.len()
+    while v > 0 && (name_byte(head.byte(v-1)) || head.byte(v-1) == 46) { v -= 1 }
+    let lead = head[0..v].trim()
+    let rest = text[close+1..text.len()].trim()
+    ends_word(lead,"is") || (ends_word(lead,"let") && rest.starts_with("=")) || rest.starts_with("=>")
+}
+
+// A type as the note shows it. Parts nobody can know yet become _.
+priv fn shown_type(t: str) -> str {
+    let s = firm(plain(t)).replace("std.","")
+    let out = ""
+    let i: u64 = 0
+    while i < s.len() {
+        let end = name_end(s,i)
+        if end == i { out.push(s[i..i+1]); i += 1; continue }
+        let word = s[i..end]
+        if word.len() == 1 && word.byte(0) >= 65 && word.byte(0) <= 90 { out.push("_") } else {
+            out.push(word)
+            if one_of("Vec Option Set",word) && (end == s.len() || s.byte(end) != 60) { out.push("<_>") }
+            if word == "Map" && (end == s.len() || s.byte(end) != 60) { out.push("<_, _>") }
+        }
+        i = end
+    }
+    out
+}
+
+// Types for every new name in the file. An unknown type is left out.
+pub fn hints(s: Source, index: [Entry]) -> Vec<Hint> {
+    let text = s.known
+    let out: Vec<Hint> = []
+    let start: u64 = 0
+    let line: u64 = 0
+    let first: u64 = 0
+    let i: u64 = 0
+    while i < s.text.len() {
+        let c = text.byte(i)
+        if c == 10 { line += 1; i += 1; first = i; continue }
+        if !name_byte(c) { i += 1; continue }
+        // Functions and tests begin in the first column.
+        if i == first { start = i }
+        let end = name_end(text,i)
+        let word = text[i..end]
+        if nameable(word) && (i == 0 || text.byte(i-1) != 46) && introduced(text,start,i,end) {
+            let kind = shown_type(binding(text,i,index,start,i,word,false,false,FUEL))
+            if !kind.is_empty() && kind != "_" { out.push(Hint { line, column: end-first, name: word.clone(), kind: move kind }) }
+        }
+        i = end
+    }
+    out
+}

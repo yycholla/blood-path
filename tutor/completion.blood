@@ -1,188 +1,29 @@
 namespace tutor
 
-// A standard library entry, or a proposed word. An empty detail marks a module.
-priv struct Suggestion { priv label: str, priv detail: str }
+// The list of suggestions. The complete package next door works out what it
+// offers.
 
 priv struct Completion {
     priv row: u64 = 0
     priv start: u64 = 0
-    priv items: Vec<Suggestion> = []
+    priv items: Vec<complete.Entry> = []
     priv picked: u64 = 0
     // Enter keeps its usual meaning until the learner chooses with the arrows.
     priv chosen: bool = false
 }
 
 priv const HINT_ROWS: u64 = 6
-priv const HINT_LIMIT: u64 = 1000
 
-priv const WORDS: str = "assert break catch const continue defer else ensures enum errdefer fail fails false fn for from if impl in is let loop match move mut namespace needs priv provide pub requires return struct test trait true try type view where while"
-priv const TYPES: str = "Map Option Ordering Result Set Vec bool f32 f64 i32 i64 str u8 u16 u32 u64"
-priv const PRELUDE: str = "Map Option Ordering Result Set Vec"
-// The next word is the learner's own new name.
-priv const NAMING: str = "let fn struct enum namespace for const test type trait"
-
-priv fn one_of(words: str, word: str) -> bool {
-    for w in words.split(" ") { if w == word { return true } }
-    false
-}
-
-priv fn name_byte(c: u8) -> bool {
-    c == 95 || (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
-}
-
-priv fn begins(word: str, typed: str) -> bool {
-    if typed.len() > word.len() { return false }
-    for i in 0..typed.len() {
-        let a = word.byte(i)
-        let b = typed.byte(i)
-        if a >= 65 && a <= 90 { a += 32 }
-        if b >= 65 && b <= 90 { b += 32 }
-        if a != b { return false }
-    }
-    true
-}
-
-priv fn parse_index(text: str) -> Vec<Suggestion> {
-    let out: Vec<Suggestion> = []
-    for line in text.lines() {
-        let tab = line.find("\t") ?? continue
-        out.push(Suggestion { label: line[0..tab].clone(), detail: line[tab+1..line.len()].clone() })
-    }
-    out
-}
-
-// Text and comments take prose. Code inside ${...} still completes.
-priv fn in_code(line: str, caret: u64) -> bool {
-    let quoted = false
-    let depth: u64 = 0
-    let i: u64 = 0
-    while i < caret {
-        let c = line.byte(i)
-        if quoted {
-            if c == 92 { i += 1 }
-            else if c == 34 { quoted = false }
-            else if c == 36 && i+1 < caret && line.byte(i+1) == 123 { depth += 1; quoted = false; i += 1 }
-        } else if c == 39 {
-            // A character literal can hold a quote.
-            let end = i+1
-            while end < line.len() && line.byte(end) != 39 { if line.byte(end) == 92 { end += 1 }; end += 1 }
-            i = end
-        } else if c == 34 { quoted = true }
-        else if c == 125 && depth > 0 { depth -= 1; quoted = true }
-        else if c == 47 && i+1 < caret && line.byte(i+1) == 47 { return false }
-        i += 1
-    }
-    !quoted
-}
-
-// Where the string around a caret begins, or the caret itself outside one.
-priv fn quote_start(line: str, caret: u64) -> u64 {
-    let depth: u64 = 0
-    let quoted = false
-    let start = caret
-    let i: u64 = 0
-    while i < caret {
-        let c = line.byte(i)
-        if quoted {
-            if c == 92 { i += 1 }
-            else if c == 34 { quoted = false }
-            else if c == 36 && i+1 < caret && line.byte(i+1) == 123 { depth += 1; quoted = false; i += 1 }
-        } else if c == 34 {
-            quoted = true
-            if depth == 0 { start = i }
-        } else if c == 125 && depth > 0 { depth -= 1; quoted = true }
-        i += 1
-    }
-    if depth > 0 { start } else { caret }
-}
-
-// Names from the index, one level at a time. Modules lead.
-priv fn library(index: [Suggestion], path: str, typed: str) -> Vec<Suggestion> {
-    let out: Vec<Suggestion> = []
-    for entry in index {
-        if !entry.label.starts_with(path) { continue }
-        let rest = entry.label[path.len()..entry.label.len()]
-        let end = rest.find(".") ?? rest.len()
-        let part = rest[0..end]
-        if !begins(part,typed) { continue }
-        if out.len() > 0 && out[out.len()-1].label == part { continue }
-        if out.len() == HINT_LIMIT { break }
-        out.push(Suggestion { label: part.clone(), detail: if end == rest.len() { entry.detail.clone() } else { "" } })
-    }
-    let sorted: Vec<Suggestion> = []
-    for item in out { if item.detail.is_empty() { sorted.push(item.clone()) } }
-    for item in out { if !item.detail.is_empty() { sorted.push(item.clone()) } }
-    sorted
-}
-
-// The buffer's own words come first, then the language's.
-priv fn local_names(syntax: Syntax, typed: str, skip: u64) -> Vec<Suggestion> {
-    let found: Vec<str> = []
-    let seen = Set.new<str>()
-    let text = syntax.text
-    let i: u64 = 0
-    while i < text.len() {
-        if !name_byte(text.byte(i)) { i += 1; continue }
-        let start = i
-        while i < text.len() && name_byte(text.byte(i)) { i += 1 }
-        let kind = syntax.colors[start]
-        let first = text.byte(start)
-        let word = text[start..i]
-        if start == skip || kind == 2 || kind == 4 || (first >= 48 && first <= 57) || !begins(word,typed) { continue }
-        if one_of(WORDS,word) || one_of(TYPES,word) || word == "std" { continue }
-        if seen.insert(word.clone()) { found.push(word.clone()) }
-    }
-    found.sort()
-    let out: Vec<Suggestion> = []
-    for word in found { out.push(Suggestion { label: word.clone(), detail: "in this file" }) }
-    if begins("std",typed) { out.push(Suggestion { label: "std", detail: "" }) }
-    if begins("dbg",typed) { out.push(Suggestion { label: "dbg", detail: "prints a value when you Run" }) }
-    for word in TYPES.split(" ") { if begins(word,typed) { out.push(Suggestion { label: word.clone(), detail: "type" }) } }
-    for word in WORDS.split(" ") { if begins(word,typed) { out.push(Suggestion { label: word.clone(), detail: "keyword" }) } }
-    out
-}
-
-// The highlighted source must match the lines.
-priv fn suggest(lines: [ui.TextField], syntax: Syntax, index: [Suggestion], row: u64, asked: bool) -> Completion {
+// Offer names at the caret. The source must match the lines.
+priv fn suggest(lines: [ui.TextField], text: str, index: [complete.Entry], row: u64, asked: bool) -> Completion {
     if row >= lines.len() { return Completion {} }
-    let line = lines[row].value
-    let caret = lines[row].selection.caret
-    if caret != lines[row].selection.anchor || !in_code(line,caret) { return Completion {} }
-    // Finish words at their end, so accepting never splits one.
-    if caret < line.len() && name_byte(line.byte(caret)) { return Completion {} }
-    let start = caret
-    while start > 0 && name_byte(line.byte(start-1)) { start -= 1 }
-    let typed = line[start..caret]
-    if !typed.is_empty() && typed.byte(0) >= 48 && typed.byte(0) <= 57 { return Completion {} }
+    let at = lines[row].selection
+    if at.caret != at.anchor { return Completion {} }
     let offset: u64 = 0
     for i in 0..row { offset += lines[i].value.len()+1 }
-    // Block strings and other spans the line alone cannot show.
-    if start > 0 && offset+start <= syntax.colors.len() && syntax.colors[offset+start-1] == 2 { return Completion {} }
-    let items: Vec<Suggestion> = []
-    let range = start > 1 && line.byte(start-1) == 46 && line.byte(start-2) == 46
-    if start > 0 && line.byte(start-1) == 46 && !range {
-        let head = start-1
-        while head > 0 && (name_byte(line.byte(head-1)) || line.byte(head-1) == 46) { head -= 1 }
-        let path = line[head..start]
-        let root = path[0..path.find(".") ?? 0]
-        if root == "std" { items = library(index,path,typed) }
-        else if one_of(PRELUDE,root) { items = library(index,"std.$path",typed) }
-        else {
-            let value = receiver(line,start-1)
-            // 12. is the start of a decimal.
-            if value.is_empty() || (value.byte(0) >= 48 && value.byte(0) <= 57) { return Completion {} }
-            // Half-typed code in a string can unbalance its braces, so look up from its start.
-            items = members(World { text: masked(syntax), at: offset+quote_start(line,start-1) },index,value,typed)
-        }
-    } else {
-        if typed.len() < 2 && !asked { return Completion {} }
-        let before = line[0..start].trim().split(" ")
-        if before.len() > 0 && one_of(NAMING,before[before.len()-1]) { return Completion {} }
-        items = local_names(syntax,typed,offset+start)
-    }
-    // Nothing left to add. A finished module name can still offer its dot.
-    if items.len() == 1 && items[0].label == typed && !items[0].detail.is_empty() { return Completion {} }
-    Completion { row, start, items: move items }
+    let list = complete.suggest(complete.read(text,""),index,offset+at.caret,asked)
+    if list.entries.is_empty() { return Completion {} }
+    Completion { row, start: list.start-offset, items: list.entries.clone() }
 }
 
 priv fn accept(mut s: Desk, n: u64, mut cmds: ui.Cmds<Action>) {

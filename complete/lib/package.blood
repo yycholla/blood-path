@@ -1,0 +1,3 @@
+/// Completion and type hints for Blood source, for any editor. Pure text in and
+/// answers out: no capabilities, no C, and half-typed code is fine.
+Package { name: "complete", version: "0.1.0", caps: [] }

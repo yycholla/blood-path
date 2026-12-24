@@ -15,26 +15,12 @@ while read -r hash path; do
 done < <(awk -F'"' '/hash: / {sub("blake3:", "", $2); hash=$2} /path: / {print hash, $2}' package.lock)
 echo 'Workspace { members: ["app", "pkg/**"] }' > "$root/workspace.blood"
 # The editor completes standard library names from this compiler's own signatures.
-index="$PWD/../assets/std-index.tsv"
-scratch="$(mktemp -d)"
-trap 'rm -r "$scratch"' EXIT
-echo 'Package { name: "index" }' > "$scratch/package.blood"
-echo 'namespace index' > "$scratch/index.blood"
-(cd "$scratch" && blood map --sig --json 'std.*') > "$scratch/std.json"
-# The map leaves out what a service such as std.sys.Fs can do. Its source has that.
-mapfile -t services < <(jq -r '.sigs[] | select(.kind == "service") | .name' "$scratch/std.json")
-(cd "$scratch" && blood show --json "${services[@]}") > "$scratch/services.json"
-{
-  jq -r '.sigs[] | select(.kind != "impl" and (.name | startswith("std.rt.") | not)) | [.name, (.sig | gsub("\\s+"; " "))] | @tsv' "$scratch/std.json"
-  jq -r '.items[] | .name as $service
-    | .text | split("\n") | map(select(test("^\\s*//") | not)) | join("\n")
-    | gsub("\n {8,}"; " ") | gsub("\n    \\)"; ")") | split("\n")[]
-    | select(startswith("    fn ")) | .[7:] | sub(";.*$"; "") | sub("\\} \\{.*$"; "}")
-    | if test("(fails|needs) \\{") then . else sub(" \\{.*$"; "") end
-    | capture("^(?<name>\\w+)(?<rest>.*)$")
-    | ["\($service).\(.name)", "pub fn \($service).\(.name)\(.rest)"] | @tsv' "$scratch/services.json"
-} | LC_ALL=C sort -u > "$index.new"
-[[ -s "$index.new" ]] && mv "$index.new" "$index"
+../complete/index ../assets/std-index.tsv
+# Take the completion package from next door, without its tests.
+mkdir -p "$root/pkg/complete"
+rm -f "$root/pkg/complete/"*.blood
+cp ../complete/lib/*.blood "$root/pkg/complete/"
+rm -f "$root/pkg/complete/"*_tests.blood
 rm -f "$root/app/"*.blood
 cp *.blood lsp_host.c preview_host.c "$root/app/"
 cp -R syntax "$root/app/"
@@ -44,6 +30,7 @@ cp -R syntax "$root/app/"
   sed 's/\\/\\\\/g;s/"/\\"/g;s/^/"/;s/$/\\n"/' highlights.scm > patterns.inc
 )
 sed -i 's/, source: .Blood//g;s/, allow_callbacks: \[[^]]*\]//' "$root/app/package.blood"
+sed -i 's/^    deps: \[$/&\n        Dep { name: "complete" }/' "$root/app/package.blood"
 cd "$root"
 if [[ "${1:-}" == test ]]; then
   shift

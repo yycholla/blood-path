@@ -1,0 +1,21 @@
+namespace complete
+
+priv fn shown(text: str) -> str { read(text,"").known.clone() }
+
+test "text and comments are blanked and code inside text is kept" {
+    assert shown("a // b") == "a     "
+    assert shown("a(\"b c\")") == "a(\"\"\"\"\")"
+    assert shown("\"b $${c.d} e\"") == "\"\"\"$${c.d}\"\"\""
+    assert shown("\"b $$c\"") == "\"\"\"$$c\""
+    assert shown("\"$${f(\"x\")}\" y") == "\"$${f(\"\"\")}\" y"
+    assert shown("\"$$$$b\"") == "\"\"\"\"\""
+    assert shown("'\"' x '\\'' y") == "000 x 0000 y"
+    assert shown("r#\"a\" b\"# c r#if") == "\"\"\"\"\"\"\"\"\" c r#if"
+    assert shown("\"\"\"\na \"b\" $${c}\n\"\"\" d") == "\"\"\"\n\"\"\"\"\"\"$${c}\n\"\"\" d"
+}
+
+test "an unfinished string ends with its line" {
+    assert shown("\"a $${b\nc") == "\"\"\"$${b\nc"
+    assert shown("'a\nc") == "00\nc"
+    for text in ["\"","'","r","r#","r#\"","\"$$","\"\\","\"\"\"","'\\","é","\"$${","/"] { assert shown(text).len() == text.len() }
+}

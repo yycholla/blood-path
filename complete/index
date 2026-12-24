@@ -1,0 +1,24 @@
+#!/bin/bash
+# Write the standard library's names and signatures, from the installed compiler.
+# Usage: ./index FILE
+set -euo pipefail
+out="$(realpath -m "$1")"
+scratch="$(mktemp -d)"
+trap 'rm -r "$scratch"' EXIT
+echo 'Package { name: "index" }' > "$scratch/package.blood"
+echo 'namespace index' > "$scratch/index.blood"
+(cd "$scratch" && blood map --sig --json 'std.*') > "$scratch/std.json"
+# The map leaves out what a service such as std.sys.Fs can do. Its source has that.
+mapfile -t services < <(jq -r '.sigs[] | select(.kind == "service") | .name' "$scratch/std.json")
+(cd "$scratch" && blood show --json "${services[@]}") > "$scratch/services.json"
+{
+  jq -r '.sigs[] | select(.kind != "impl" and (.name | startswith("std.rt.") | not)) | [.name, (.sig | gsub("\\s+"; " "))] | @tsv' "$scratch/std.json"
+  jq -r '.items[] | .name as $service
+    | .text | split("\n") | map(select(test("^\\s*//") | not)) | join("\n")
+    | gsub("\n {8,}"; " ") | gsub("\n    \\)"; ")") | split("\n")[]
+    | select(startswith("    fn ")) | .[7:] | sub(";.*$"; "") | sub("\\} \\{.*$"; "}")
+    | if test("(fails|needs) \\{") then . else sub(" \\{.*$"; "") end
+    | capture("^(?<name>\\w+)(?<rest>.*)$")
+    | ["\($service).\(.name)", "pub fn \($service).\(.name)\(.rest)"] | @tsv' "$scratch/services.json"
+} | LC_ALL=C sort -u > "$out.new"
+[[ -s "$out.new" ]] && mv "$out.new" "$out"

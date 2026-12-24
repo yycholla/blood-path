@@ -1,0 +1,225 @@
+namespace complete_lsp
+
+// The language server. Editors run it alongside `blood lsp`, which has no
+// completion or type hints of its own.
+
+@derive(std.Json, Copy)
+priv struct Position { priv line: u64 = 0, priv character: u64 = 0 }
+@derive(std.Json, Copy)
+priv struct Span { priv start: Position = Position {}, priv end: Position = Position {} }
+@derive(std.Json)
+priv struct Document { priv uri: str = "", priv text: str = "" }
+@derive(std.Json)
+priv struct Change { priv text: str = "" }
+@derive(std.Json, Copy)
+priv struct Trigger { priv triggerKind: u64 = 1 }
+@derive(std.Json)
+priv struct General { priv positionEncodings: Vec<str> = [] }
+@derive(std.Json)
+priv struct Abilities { priv general: General = General {} }
+@derive(std.Json)
+priv struct Params {
+    priv textDocument: Document = Document {}
+    priv contentChanges: Vec<Change> = []
+    priv position: Position = Position {}
+    priv range: Span = Span {}
+    priv context: Trigger = Trigger {}
+    priv capabilities: Abilities = Abilities {}
+}
+@derive(std.Json)
+priv struct Head { priv id: Option<u64> = .None, priv method: str = "" }
+@derive(std.Json)
+priv struct Request { priv params: Params = Params {} }
+
+priv struct File { priv uri: str, priv text: str, priv source: complete.Source }
+
+priv struct Server {
+    priv index: Vec<complete.Entry>
+    priv files: Vec<File> = []
+    // Columns count bytes when the editor agrees, and UTF-16 units otherwise.
+    priv bytes: bool = false
+    priv closing: bool = false
+}
+
+// Take one whole message from the front of the input.
+priv fn frame(mut input: std.bytes.Bytes) -> Option<str> {
+    let i: u64 = 0
+    while i+4 <= input.len() {
+        if input.byte(i) == 13 && input.byte(i+1) == 10 && input.byte(i+2) == 13 && input.byte(i+3) == 10 {
+            let size: u64 = 0
+            for line in (input.to_str_range(0,i) ?? "").lines() {
+                let colon = line.find(":") ?? continue
+                if std.text.ascii_lower_str(line[0..colon].trim()) == "content-length" { size = std.num.parse_u64(line[colon+1..line.len()].trim()) ?? 0 }
+            }
+            if size > input.len()-i-4 { return .None }
+            let body = input.to_str_range(i+4,i+4+size) ?? ""
+            input.consume(i+4+size)
+            return .Some(move body)
+        }
+        i += 1
+    }
+    .None
+}
+
+priv fn line_start(text: str, line: u64) -> u64 {
+    let at: u64 = 0
+    for _ in 0..line { at = (text.find_from("\n",at) ?? return text.len())+1 }
+    at
+}
+
+// UTF-16 units taken by the character that starts with this byte.
+priv fn units(c: u8) -> u64 { if c >= 128 && c < 192 { 0 } else if c >= 240 { 2 } else { 1 } }
+
+priv fn offset(text: str, p: Position, bytes: bool) -> u64 {
+    let at = line_start(text,p.line)
+    let seen: u64 = 0
+    while at < text.len() && text.byte(at) != 10 && seen < p.character {
+        seen += if bytes { 1 } else { units(text.byte(at)) }
+        at += 1
+        while !text.is_char_boundary(at) { at += 1; if bytes { seen += 1 } }
+    }
+    at
+}
+
+priv fn column(line: str, bytes: bool) -> u64 {
+    if bytes { return line.len() }
+    let n: u64 = 0
+    for i in 0..line.len() { n += units(line.byte(i)) }
+    n
+}
+
+priv fn path_of(uri: str) -> str {
+    if !uri.starts_with("file://") { return "" }
+    let out = std.bytes.Bytes.new()
+    let i: u64 = 7
+    while i < uri.len() {
+        let c = uri.byte(i)
+        if c == 37 && i+2 < uri.len() {
+            out.push_byte((digit(uri.byte(i+1))*16+digit(uri.byte(i+2))).to_u8())
+            i += 3
+        } else { out.push_byte(c); i += 1 }
+    }
+    out.to_str() ?? ""
+}
+
+priv fn digit(c: u8) -> u64 {
+    let n = c.to_u64()
+    if n >= 48 && n <= 57 { n-48 } else if n >= 97 && n <= 102 { n-87 } else if n >= 65 && n <= 70 { n-55 } else { 0 }
+}
+
+// The other files beside this one, which share its namespace.
+priv fn beside(uri: str) -> str needs { std.sys.Fs } {
+    let path = path_of(uri)
+    let folder = std.path.parent(path) ?? return ""
+    let out = ""
+    for entry in std.sys.Fs.list(folder) ?? return "" {
+        let name = entry.name
+        if !name.ends_with(".blood") || path.ends_with("/$name") { continue }
+        if name.ends_with("_tests.blood") || name == "package.blood" || name == "workspace.blood" { continue }
+        out.push(std.sys.Fs.read_text("$folder/$name") ?? "")
+        out.push("\n")
+    }
+    out
+}
+
+priv fn store(mut s: Server, uri: str, text: str) needs { std.sys.Fs } {
+    let file = File { uri: uri.clone(), text: text.clone(), source: complete.read(text,beside(uri)) }
+    for i in 0..s.files.len() { if s.files[i].uri == uri { s.files[i] = move file; return } }
+    s.files.push(move file)
+}
+
+// The kinds that editors give an icon.
+priv fn icon(e: complete.Entry) -> u64 {
+    if e.detail.is_empty() { 9 }
+    else if e.detail == "keyword" { 14 }
+    else if e.detail == "type" { 7 }
+    else if e.detail == "variant" { 20 }
+    else if e.detail == "in this file" { 6 }
+    else if e.detail.starts_with("pub fn ") { 3 }
+    else if e.detail.starts_with("pub const ") { 21 }
+    else if e.detail.starts_with("pub ") { 7 }
+    else { 5 }
+}
+
+priv fn answer(s: Server, method: str, p: Params) -> str {
+    let file = for i in 0..s.files.len() { if s.files[i].uri == p.textDocument.uri { break i } } else { return "null" }
+    let text = s.files[file].text
+    if method == "textDocument/completion" {
+        let at = offset(text,p.position,s.bytes)
+        let list = complete.suggest(s.files[file].source,s.index,at,p.context.triggerKind == 1)
+        let row = line_start(text,p.position.line)
+        let from = column(text[row..std.num.max(row,list.start)],s.bytes)
+        let line = p.position.line
+        let out = "["
+        for n in 0..list.entries.len() {
+            let e = list.entries[n]
+            if n > 0 { out.push(",") }
+            // Padded so an editor that sorts by this text keeps the order.
+            let order = "${100000+n}"
+            out.push("{\"label\":${std.json.encode(e.label)},\"kind\":${icon(e)},\"detail\":${std.json.encode(if e.detail.is_empty() { "module" } else { e.detail })},\"sortText\":\"$order\",\"textEdit\":{\"range\":{\"start\":{\"line\":$line,\"character\":$from},\"end\":{\"line\":$line,\"character\":${p.position.character}}},\"newText\":${std.json.encode(e.label)}}}")
+        }
+        out.push("]")
+        return out
+    }
+    let out = "["
+    for h in complete.hints(s.files[file].source,s.index) {
+        if h.line < p.range.start.line || h.line > p.range.end.line { continue }
+        let row = line_start(text,h.line)
+        if out.len() > 1 { out.push(",") }
+        out.push("{\"position\":{\"line\":${h.line},\"character\":${column(text[row..row+h.column],s.bytes)}},\"label\":${std.json.encode(": ${h.kind}")},\"kind\":1}")
+    }
+    out.push("]")
+    out
+}
+
+// Handle one message. The reply is empty when none is due.
+priv fn handle(mut s: Server, body: str) -> str needs { std.sys.Fs } {
+    let head = std.json.decode<Head>(body) ?? return ""
+    let known = complete.one_of("initialize shutdown textDocument/completion textDocument/inlayHint",head.method)
+    let result = "null"
+    if known || head.method.starts_with("textDocument/did") {
+        // Shutdown may carry null in place of parameters.
+        let p = if head.method == "shutdown" { Params {} } else { (std.json.decode<Request>(body) ?? Request {}).params.clone() }
+        match head.method {
+            "initialize" => {
+                s.bytes = p.capabilities.general.positionEncodings.contains("utf-8")
+                let units = if s.bytes { "utf-8" } else { "utf-16" }
+                result = "{\"capabilities\":{\"positionEncoding\":\"$units\",\"textDocumentSync\":{\"openClose\":true,\"change\":1,\"save\":true},\"completionProvider\":{\"triggerCharacters\":[\".\"]},\"inlayHintProvider\":true},\"serverInfo\":{\"name\":\"blood-complete\"}}"
+            }
+            "shutdown" => { s.closing = true }
+            "textDocument/didOpen" => store(mut s,p.textDocument.uri,p.textDocument.text)
+            "textDocument/didChange" => { if p.contentChanges.len() > 0 { store(mut s,p.textDocument.uri,p.contentChanges[p.contentChanges.len()-1].text) } }
+            "textDocument/didClose" => {
+                let i = for i in 0..s.files.len() { if s.files[i].uri == p.textDocument.uri { break i } } else { return "" }
+                let _ = s.files.remove(i) ?? return ""
+            }
+            "textDocument/completion" | "textDocument/inlayHint" => { result = answer(s,head.method,p) }
+            _ => {}
+        }
+    }
+    let .Some(id) = head.id else { return "" }
+    if known { "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":$result}" }
+    else { "{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{\"code\":-32601,\"message\":\"method not found\"}}" }
+}
+
+// Usage: blood-complete [INDEX]. The index sits beside the program by default.
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        let home = std.path.parent(std.sys.Process.self_path() ?? "") ?? "."
+        let path = if args.len() > 0 { args[0].clone() } else { "$home/std-index.tsv" }
+        let index = complete.library(std.sys.Fs.read_text(path) ?? "")
+        if index.is_empty() { std.sys.Stdio.eprintln("blood-complete: no library names in $path") }
+        let s = Server { index: move index }
+        let input = std.bytes.Bytes.new()
+        loop {
+            while frame(mut input) is .Some(body) {
+                if (std.json.decode<Head>(body) ?? Head {}).method == "exit" { return if s.closing { 0 } else { 1 } }
+                let reply = handle(mut s,body)
+                if !reply.is_empty() { std.sys.Stdio.write_out("Content-Length: ${reply.len()}\r\n\r\n$reply") ?? return 1 }
+            }
+            let n = std.sys.Stdio.read_in(mut input) ?? return 1
+            if n == 0 { return if s.closing { 0 } else { 1 } }
+        }
+    }
+}

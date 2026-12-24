@@ -1,0 +1,51 @@
+namespace complete
+
+priv fn typed_at(text: str, row: u64, caret: u64, index: [Entry], asked: bool) -> List {
+    let start: u64 = 0
+    for _ in 0..row { start = (text.find_from("\n",start) ?? 0)+1 }
+    suggest(read(text,""),index,start+caret,asked)
+}
+
+priv fn ended(line: str, index: [Entry]) -> str {
+    let text = "namespace lab\n// secret_note\npub fn sensor_total(sensor_id: u64) -> u64 { sensor_id }\n$line"
+    let out = ""
+    for item in typed_at(text,3,line.len(),index,false).entries { out.push("${item.label} ") }
+    out.trim().clone()
+}
+
+priv fn small_index() -> Vec<Entry> {
+    library("std.Vec\tpub struct Vec<T>\nstd.Vec.new\tpub fn new\nstd.num.parse_i64\tpub fn i\nstd.num.parse_u64\tpub fn u\nstd.text.join\tpub fn join\n")
+}
+
+test "completion offers names, keywords and one library level at a time" {
+    let index = small_index()
+    assert ended("    sen",index) == "sensor_id sensor_total"
+    assert ended("    SEN",index) == "sensor_id sensor_total"
+    assert ended("    s",index) == ""
+    assert ended("    ret",index) == "return"
+    assert ended("    st",index) == "std str struct"
+    assert ended("    std.",index) == "num text Vec"
+    assert ended("    let x = std.num.parse_",index) == "parse_i64 parse_u64"
+    assert ended("    let x = Vec.",index) == "new"
+    assert ended("    for i in 0..sen",index) == "sensor_id sensor_total"
+    assert typed_at("",0,0,index,true).entries.len() > 30
+}
+
+test "completion finishes a name written straight into text" {
+    let index = small_index()
+    assert ended("    \"$$sen",index) == "sensor_id sensor_total"
+    assert ended("    \"$$ret",index) == ""
+    assert ended("    \"$$$$sen",index) == ""
+}
+
+test "completion stays quiet in prose, new names, members and finished words" {
+    let index = small_index()
+    for line in ["    sec","    // sen","    \"sen","    let sen","fn sen","    x.sen","    12.","    12","    sensor_total","    std.num.parse_u64","    '\"' // sen"] {
+        assert ended(line,index) == ""
+    }
+    assert ended("    \"total $${sen",index) == "sensor_id sensor_total"
+    assert ended("    '\"' == sen",index) == "sensor_id sensor_total"
+    // A caret inside a word leaves it whole.
+    assert typed_at("sensor sensor",0,3,index,true).entries.is_empty()
+    assert typed_at("é sensor_a\nsen",1,3,index,false).entries.len() == 1
+}

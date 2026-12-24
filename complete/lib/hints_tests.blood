@@ -1,0 +1,61 @@
+namespace complete
+
+// Every hint in the code, line by line.
+priv fn noted(code: str) -> str { listed("$STATION\n$code","") }
+
+priv fn listed(code: str, package: str) -> str {
+    let out = ""
+    let line: u64 = 0
+    for h in hints(read(code,package),library_fixture()) {
+        if !out.is_empty() { out.push(if h.line == line { ", " } else { " | " }) }
+        line = h.line
+        out.push("${h.name}: ${h.kind}")
+    }
+    out
+}
+
+test "type hints name every value whose type is not written" {
+    assert noted("fn go() {\n    let r = make(1)\n    let d = r.dial\n    let s = r.name.trim()\n}") == "r: Reading | d: Dial | s: str"
+    assert noted("fn go(rows: Vec<Reading>) {\n    for row in rows {\n        let mut n = row.tags.len()\n    }\n}") == "row: Reading | n: u64"
+    assert noted("fn go() {\n    let .Some(r) = find(1) else { return }\n}") == "r: Reading"
+    assert noted("fn go() { if find(1) is .Some(r) { } }") == "r: Reading"
+    assert noted("fn go(s: State) {\n    match s {\n        .Tuned(d) => 1\n        .Broken { why } => 2\n    }\n}") == "d: Dial | why: str"
+    assert noted("fn go(rows: Vec<Reading>) {\n    let low = rows.filter { r => r.id < 2 }\n    let some = rows[0..1]\n}") == "low: Vec<Reading>, r: Reading | some: [Reading]"
+    assert noted("fn go() {\n    let on = 1 < 2\n    let x = 1.5\n    let rows = [\"a\", \"b\"]\n    for r in rows { }\n}") == "on: bool | x: f64 | rows: [str; 2] | r: str"
+}
+
+test "type hints read loops, text, sums and pairs used as values" {
+    assert noted("fn go(n: u64, w: f32) {\n    let hit = for i in 0..n { if i == 2 { break true } } else { false }\n    let s = \"$$n of $${n+1}\"\n    let d = w-2.0\n    let p = (n, w)\n}") == "hit: bool, i: u64 | s: str | d: f32 | p: (u64, f32)"
+}
+
+test "a bare number takes its type from its use" {
+    assert noted("fn go(w: f32) {\n    let a = 1.0+w*2.0\n    let b = std.num.max(0.0, w)\n    let c = if w > 1.0 { 0.0 } else { w }\n    let d = 0.0\n    d += w\n}") == "a: f32 | b: f32 | c: f32 | d: f32"
+    assert noted("fn go() {\n    let a = 1.0+nobody()\n    let b = std.num.max(0.0, nobody())\n    let c = 0\n    c += nobody()\n    let d = -1\n}") == ""
+    assert noted("fn go(n: u8) {\n    for i in 0..n { }\n}") == "i: u8"
+    assert noted("fn go() {\n    let n = 0\n}") == "n: u64"
+    assert noted("fn go(z: i64) {\n    let n = 0\n    n += z\n    let m = n\n}") == "n: i64 | m: i64"
+    assert noted("fn go(z: i64) -> bool {\n    let n = 0\n    z > n\n}") == "n: i64"
+    assert noted("fn go() -> i64 {\n    let n = 0\n    n\n}") == "n: i64"
+    assert noted("fn go(z: i64) {\n    let n = 0\n    let n = z\n}") == "n: u64 | n: i64"
+}
+
+test "type hints stay away from written types, unknown values and prose" {
+    for code in [
+        "fn go(r: Reading) {\n    let n: u64 = r.id\n}"
+        "fn go() {\n    let x = nobody()\n    for y in nobody() { }\n}"
+        "fn go() {\n    // let r = make(1)\n    \"let r = make(1)\"\n}"
+        "fn go(s: State, id: u64) -> Option<u64> {\n    match s { .Off => .Some(id), .On => .None }\n}"
+        "fn go() {\n    let _ = make(1)\n}"
+        "fn go() {\n    let x =\n"
+    ] { assert noted(code) == "" }
+}
+
+test "a service's own functions are not the file's" {
+    assert listed("fn go() {\n    let r = make(1)\n}","service Net {\n    fn make(id: u64) -> i32\n}\n") == ""
+}
+
+test "types declared in the package's other files are known" {
+    let code = "fn go() {\n    let r = make(1)\n    for t in r.tags { }\n}"
+    assert listed(code,"") == ""
+    assert listed(code,STATION) == "r: Reading | t: str"
+}

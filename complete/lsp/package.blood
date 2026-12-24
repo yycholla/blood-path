@@ -1,0 +1,8 @@
+/// `blood-complete`: a language server for editors, run alongside `blood lsp`.
+Package {
+    name: "complete_lsp"
+    version: "0.1.0"
+    entry: "complete_lsp.main"
+    caps: [.Fs, .Stdio, .Env, .Process, .Net, .Clock, .Random]
+    deps: [Dep { name: "complete" }]
+}

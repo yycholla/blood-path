@@ -1,0 +1,29 @@
+namespace complete_lsp
+
+test "the server completes, hints and counts columns as the editor asked" {
+    provide { std.sys.MemFs } {
+        let s = Server { index: complete.library("std.text.trim\tpub fn std.text.trim(s: str) -> str\n") }
+        assert handle(mut s,"{\"id\":0,\"method\":\"initialize\",\"params\":{\"capabilities\":{}}}").contains("\"id\":0,\"result\":{\"capabilities\":{\"positionEncoding\":\"utf-16\"")
+        assert handle(mut s,"{\"method\":\"initialized\",\"params\":{}}") == ""
+        let text = std.json.encode("fn go(s: str) {\n    let n = \"é😀\".trim(); let m = s.trim()\n    n.\n}")
+        assert handle(mut s,"{\"method\":\"textDocument/didOpen\",\"params\":{\"textDocument\":{\"uri\":\"file:///a.blood\",\"version\":1,\"text\":$text}}}") == ""
+        let hint = handle(mut s,"{\"id\":2,\"method\":\"textDocument/inlayHint\",\"params\":{\"textDocument\":{\"uri\":\"file:///a.blood\"},\"range\":{\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":9,\"character\":0}}}}")
+        assert hint.contains("{\"position\":{\"line\":1,\"character\":9},\"label\":\": str\"")
+        // Two units for the emoji and one for the accent.
+        assert hint.contains("{\"position\":{\"line\":1,\"character\":31},\"label\":\": str\"")
+        let list = handle(mut s,"{\"id\":3,\"method\":\"textDocument/completion\",\"params\":{\"textDocument\":{\"uri\":\"file:///a.blood\"},\"position\":{\"line\":2,\"character\":6},\"context\":{\"triggerKind\":2}}}")
+        assert list.contains("\"label\":\"trim\"") && list.contains("\"start\":{\"line\":2,\"character\":6}")
+        assert handle(mut s,"{\"id\":4,\"method\":\"textDocument/rename\",\"params\":{\"position\":7}}").contains("-32601")
+        assert handle(mut s,"{\"id\":5,\"method\":\"shutdown\",\"params\":null}") == "{\"jsonrpc\":\"2.0\",\"id\":5,\"result\":null}"
+        assert s.closing
+    }
+}
+
+test "messages wait until they are whole" {
+    let input = std.bytes.Bytes.new()
+    input.push_str("Content-Length: 4\r\n\r\né")
+    assert frame(mut input) is .None
+    input.push_str("ok")
+    assert (frame(mut input) ?? "") == "éok"
+    assert frame(mut input) is .None
+}

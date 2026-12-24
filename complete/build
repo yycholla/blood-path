@@ -1,0 +1,9 @@
+#!/bin/bash
+# Build the language server and its library index into bin/.
+set -euo pipefail
+cd "$(dirname "$0")"
+mkdir -p bin
+./index bin/std-index.tsv &
+blood build complete_lsp.main -o bin/blood-complete.new
+wait $!
+mv bin/blood-complete.new bin/blood-complete

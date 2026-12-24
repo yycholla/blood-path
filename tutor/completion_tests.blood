@@ -1,50 +1,7 @@
 namespace tutor
 
-priv fn typed_at(text: str, row: u64, caret: u64, index: [Suggestion], asked: bool) -> Completion needs { Grammar } {
-    let lines = fields(text)
-    lines[row].select(caret,caret)
-    suggest(lines,highlight(text),index,row,asked)
-}
-
-priv fn ended(line: str, index: [Suggestion]) -> str needs { Grammar } {
-    let text = "namespace lab\n// secret_note\npub fn sensor_total(sensor_id: u64) -> u64 { sensor_id }\n$line"
-    let out = ""
-    for item in typed_at(text,3,line.len(),index,false).items { out.push("${item.label} ") }
-    out.trim().clone()
-}
-
-priv fn small_index() -> Vec<Suggestion> {
-    parse_index("std.Vec\tpub struct Vec<T>\nstd.Vec.new\tpub fn new\nstd.num.parse_i64\tpub fn i\nstd.num.parse_u64\tpub fn u\nstd.text.join\tpub fn join\n")
-}
-
-test "completion offers names, keywords and one library level at a time" {
-    provide { Grammar } {
-        let index = small_index()
-        assert ended("    sen",index) == "sensor_id sensor_total"
-        assert ended("    SEN",index) == "sensor_id sensor_total"
-        assert ended("    s",index) == ""
-        assert ended("    ret",index) == "return"
-        assert ended("    st",index) == "std str struct"
-        assert ended("    std.",index) == "num text Vec"
-        assert ended("    let x = std.num.parse_",index) == "parse_i64 parse_u64"
-        assert ended("    let x = Vec.",index) == "new"
-        assert ended("    for i in 0..sen",index) == "sensor_id sensor_total"
-        assert typed_at("",0,0,index,true).items.len() > 30
-    }
-}
-
-test "completion stays quiet in prose, new names, members and finished words" {
-    provide { Grammar } {
-        let index = small_index()
-        for line in ["    sec","    // sen","    \"sen","    let sen","fn sen","    x.sen","    12.","    12","    sensor_total","    std.num.parse_u64","    '\"' // sen"] {
-            assert ended(line,index) == ""
-        }
-        assert ended("    \"total $${sen",index) == "sensor_id sensor_total"
-        assert ended("    '\"' == sen",index) == "sensor_id sensor_total"
-        // A caret inside a word leaves it whole.
-        assert typed_at("sensor sensor",0,3,index,true).items.is_empty()
-        assert typed_at("é sensor_a\nsen",1,3,index,false).items.len() == 1
-    }
+priv fn small_index() -> Vec<complete.Entry> {
+    complete.library("std.Vec\tpub struct Vec<T>\nstd.Vec.new\tpub fn new\nstd.num.parse_i64\tpub fn i\nstd.num.parse_u64\tpub fn u\nstd.text.join\tpub fn join\n")
 }
 
 test "completion keys accept, move, dismiss and leave Enter alone" {
@@ -107,5 +64,56 @@ test "completion keys accept, move, dismiss and leave Enter alone" {
         // Without an arrow key, Enter still starts a line.
         w.input_with(mut s,.Key { key: .Enter },draw,update)
         assert s.lines.len() == 4 && s.lines[2].value == "re" && s.hints.items.is_empty()
+    }
+}
+
+test "suggestions cover every lesson solution and survive half-typed code" {
+    provide { std.sys.Host, Grammar } {
+        let root = std.sys.Env.var("BLOODPATH_COURSE") ?? ""
+        assert !root.is_empty()
+        let index = complete.library(read("$root/assets/std-index.tsv"))
+        let missed: Vec<str> = []
+        let checked: u64 = 0
+        for item in catalog(root,config<Course>("$root/course.toml")?)? {
+            let code = answer_text(read("${item.path}/${item.spec.content.solution}"))
+            let syntax = highlight(code)
+            let lines = fields(code)
+            let offset: u64 = 0
+            for row in 0..lines.len() {
+                let line = lines[row].value.clone()
+                for i in 1..line.len() {
+                    if line.byte(i) != 46 || !complete.in_code(line,i) || syntax.colors[offset+i-1] == 2 { continue }
+                    let end = i+1
+                    while end < line.len() && complete.name_byte(line.byte(end)) { end += 1 }
+                    if end == i+1 || (!complete.name_byte(line.byte(i-1)) && !complete.one_of(") ] ? \"",line[i-1..i])) { continue }
+                    let name = line[i+1..end].clone()
+                    if name.byte(0) >= 48 && name.byte(0) <= 57 { continue }
+                    // Type the member again with only its dot in place.
+                    let half = fields("${code[0..offset+i+1]}${code[offset+end..code.len()]}")
+                    half[row].select(i+1,i+1)
+                    let text = "${code[0..offset+i+1]}${code[offset+end..code.len()]}"
+                    let found = suggest(half,text,index,row,false)
+                    checked += 1
+                    let hit = for s in found.items { if s.label == name { break true } } else { false }
+                    if !hit { missed.push("${item.relative}: ${line.trim()} [$name]") }
+                }
+                offset += line.len()+1
+            }
+            // Stop typing anywhere. Nothing may trap.
+            for cut in 0..code.len() {
+                if code.byte(cut) != 46 && cut%7 != 0 { continue }
+                if !code.is_char_boundary(cut) { continue }
+                let text = "${code[0..cut]}."
+                let half = fields(text)
+                let last = half.len()-1
+                let n = half[last].value.len()
+                half[last].select(n,n)
+                let _ = suggest(half,text,index,last,true)
+            }
+        }
+        std.sys.Stdio.eprintln("checked $checked members")
+        for line in missed { std.sys.Stdio.eprintln(line) }
+        assert missed.is_empty()
+        assert checked > 30
     }
 }
