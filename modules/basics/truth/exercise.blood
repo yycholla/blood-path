@@ -2,5 +2,5 @@ namespace lab
 
 pub fn full(count: u64) -> bool {
     // Your code here
-    false
+    count >= 8
 }
