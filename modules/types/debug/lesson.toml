@@ -4,7 +4,7 @@ estimated_minutes = 7
 type = "exercise"
 
 [knowledge]
-requires = ["#tests","#comparisons","#conditions","#integers","#bindings"]
+requires = ["#tests", "#comparisons", "#conditions", "#integers", "#bindings", "#calls"]
 teaches = ["#debugging","#boundary-tests"]
 expands = ["#tests","#comparisons"]
 utilizes = ["#booleans", "#comparisons", "#tests", "#integers", "#functions", "#calls", "#bindings"]

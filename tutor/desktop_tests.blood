@@ -261,6 +261,25 @@ test "desktop edit, save, check, test, progress and external edit conflict" {
         assert s.timeline
         assert s.tags == ["#values"]
         let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+        let screen = ui.key("desk").child("timeline")
+        let star = screen.child("map").child("sky").child("points").child("lane0").child("skill0")
+        assert s.filter == SKILL_MAP && s.skill == "#values"
+        assert w.rect_of(star) is .Some(_)
+        s.skill = ""
+        w.invalidate()
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+        assert w.rect_of(screen.child("detail").child("about")) is .None
+        w.input_with(mut s,.Activate { id: star },draw,update)
+        assert s.skill == "#values"
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+        w.input_with(mut s,.Activate { id: screen.child("detail").child("about").child("open") },draw,update)
+        assert !s.timeline
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+        w.input_with(mut s,.Activate { id: header.child("timeline") },draw,update)
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+        w.input_with(mut s,.Activate { id: screen.child("controls").child("all") },draw,update)
+        assert s.filter == SKILL_HISTORY
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
         let track = ui.key("desk").child("timeline").child("track0")
         let node = track.child("row#values").child("chart").child("nodes").child("point0")
         let point = w.rect_of(node) ?? ui.Rect.new(0.0,0.0,0.0,0.0)

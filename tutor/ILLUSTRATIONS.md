@@ -14,7 +14,7 @@ Start with the quantity a learner needs to see. Keep the mapping from lesson dat
 | --- | --- | --- |
 | A measured value against a target | print_meter in print_ui.blood | duration.blood uses .Reference and .Observed with one scale |
 | A sequence of selectable inputs | demo_view in demos.blood | Supply frames and labels. sample_stars shares constellation_line with the header. It handles ink, selection and seeking. |
-| A connection or trail | print_wire and print_trail | The lesson guides, demo selector and skill timeline share these textures. |
+| A connection or trail | print_wire and print_trail | The lesson guides, demo selector and practice history share these textures. |
 | Groups, counts or physical motion | cargo_view, actor and step_phase | Inventory positions show grouping. The suit handles the pose. |
 | Filtering or state changes | scanner.blood, panel.blood, sky.blood | Reuse the scanner path, panel or beacon with new data. |
 | New shaded geometry | halftone, sun, bell and beam | Keep shared lighting and dot pitch when drawing another surface. |

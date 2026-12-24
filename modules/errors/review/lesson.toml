@@ -4,7 +4,7 @@ estimated_minutes = 10
 type = "practice"
 
 [knowledge]
-requires = ["#parsing","#fallbacks","#conditions","#strings","#integers"]
+requires = ["#parsing", "#fallbacks", "#conditions", "#strings", "#integers", "#calls"]
 teaches = []
 expands = ["#parsing","#fallbacks","#conditions","#strings","#integers"]
 utilizes = ["#conditions", "#integers", "#strings", "#parsing", "#fallbacks", "#comparisons", "#bindings", "#calls"]

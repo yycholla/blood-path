@@ -1,0 +1,398 @@
+namespace tutor
+
+// One point per teaching lesson, in lesson order, so every link runs forward.
+// A concept link joins a skill to what it grows from. A use is only shown for
+// the skill in focus.
+@derive(Copy, Eq)
+priv struct SkillLink { priv from: u64, priv to: u64, priv concept: bool }
+
+priv const MAP_LANE: f32 = 38.0
+priv const MAP_AXIS: f32 = 25.0
+priv const MAP_CELL: f32 = 34.0
+priv const MAP_LABEL: f32 = 24.0
+
+priv fn skill_teacher(items: [Lesson], tag: str, before: u64) -> Option<u64> {
+    let found: Option<u64> = .None
+    for i in 0..before { if items[i].spec.knowledge.teaches.contains(tag) { found = .Some(i) } }
+    found
+}
+
+priv fn skill_links(items: [Lesson]) -> Vec<SkillLink> {
+    let out: Vec<SkillLink> = []
+    for i in 0..items.len() {
+        let k = items[i].spec.knowledge
+        if k.teaches.is_empty() { continue }
+        // Concepts go first, so a pair of lessons keeps its strongest link.
+        for concept in [true,false] {
+            for tag in k.r#requires {
+                if !(if concept { k.expands.contains(tag) } else { k.utilizes.contains(tag) }) { continue }
+                let .Some(from) = skill_teacher(items,tag,i) else { continue }
+                let seen = false
+                for link in out { if link.from == from && link.to == i { seen = true } }
+                if !seen { out.push(SkillLink { from, to: i, concept }) }
+            }
+        }
+    }
+    out
+}
+
+// Follow concept links from one lesson, back to its roots or on to its leaves.
+priv fn skill_reach(links: [SkillLink], count: u64, focus: u64, back: bool) -> Vec<bool> {
+    let out = Vec.filled<bool>(count,false)
+    let queue: Vec<u64> = [focus]
+    let cursor: u64 = 0
+    while cursor < queue.len() {
+        let at = queue[cursor]
+        for link in links {
+            let near = if back { link.to } else { link.from }
+            let far = if back { link.from } else { link.to }
+            if !link.concept || near != at || out[far] { continue }
+            out[far] = true
+            queue.push(far)
+        }
+        cursor += 1
+    }
+    out
+}
+
+@derive(Copy)
+priv struct MapPoint { priv lesson: u64, priv lane: u64, priv x: f32, priv w: f32 }
+
+// Keep a skill beside the concept it grew from. A lane never runs a line
+// through another point or a label over the next one.
+priv fn skill_layout(links: [SkillLink], lessons: [u64], widths: [f32], left: f32, step: f32) -> Vec<MapPoint> {
+    let out: Vec<MapPoint> = []
+    let tips: Vec<f32> = []
+    let ends: Vec<f32> = []
+    for n in 0..lessons.len() {
+        let i = lessons[n]
+        let x = left+i.to_f32()*step
+        let home: u64 = 0
+        let start = x
+        for p in out {
+            for link in links {
+                if !link.concept || link.to != i || link.from != p.lesson { continue }
+                home = p.lane
+                start = std.num.min(start,p.x)
+            }
+        }
+        let lane = tips.len()
+        for k in 0..=tips.len() {
+            let below = home+k
+            if below >= tips.len() || (start >= tips[below] && x > ends[below]) { lane = std.num.min(below,tips.len()); break }
+            if k <= home && start >= tips[home-k] && x > ends[home-k] { lane = home-k; break }
+        }
+        if lane == tips.len() { tips.push(0.0); ends.push(0.0) }
+        tips[lane] = x
+        ends[lane] = x+widths[n]
+        out.push(MapPoint { lesson: i, lane, x, w: widths[n] })
+    }
+    out
+}
+
+priv fn skill_name(item: Lesson) -> str {
+    std.text.join(item.spec.knowledge.teaches," · ").replace("#","")
+}
+
+priv fn skill_known(s: Desk, i: u64) -> bool {
+    for tag in s.items[i].spec.knowledge.teaches { if !s.known.contains(tag) { return false } }
+    true
+}
+
+priv fn skill_proven(s: Desk, i: u64) -> bool {
+    for tag in s.items[i].spec.knowledge.teaches { if !s.proof.contains(tag) { return false } }
+    true
+}
+
+priv fn cream() -> ui.Color { ui.Color.srgb(246,241,232,1.0) }
+priv fn azure() -> ui.Color { ui.Color.srgb(149,185,253,1.0) }
+
+priv fn map_star(s: Desk, i: u64) -> ui.ImageId {
+    if skill_known(s,i) { return if skill_proven(s,i) { s.print.assessment } else { s.print.pearl } }
+    if missing(s.items[i],s.known).is_empty() { s.print.point } else { s.print.faint }
+}
+
+priv fn map_focus(s: Desk) -> Option<u64> {
+    if s.skill.is_empty() { .None } else { skill_teacher(s.items,s.skill,s.items.len()) }
+}
+
+// Drop to the target's lane, then run along it. The corner stays clear of
+// both ends when two lessons are close together.
+priv fn map_route(mut c: ui.canvas.Ctx, a: MapPoint, b: MapPoint, pitch: f32, width: f32, ink: ui.Color) {
+    let y = a.lane.to_f32()*pitch+MAP_AXIS
+    let to = b.lane.to_f32()*pitch+MAP_AXIS
+    let st = ui.canvas.StrokeStyle { width, ink }
+    if a.lane == b.lane { c.line(ui.canvas.Pt.new(a.x,y),ui.canvas.Pt.new(b.x,to),st); return }
+    let bend = std.num.min(12.0,(b.x-a.x)*0.7)
+    let turn = if to > y { to-bend } else { to+bend }
+    c.line(ui.canvas.Pt.new(a.x,y),ui.canvas.Pt.new(a.x,turn),st)
+    c.quad_bezier(ui.canvas.Pt.new(a.x,turn),ui.canvas.Pt.new(a.x,to),ui.canvas.Pt.new(a.x+bend,to),st)
+    c.line(ui.canvas.Pt.new(a.x+bend,to),ui.canvas.Pt.new(b.x,to),st)
+}
+
+priv fn map_use(mut c: ui.canvas.Ctx, a: MapPoint, b: MapPoint, pitch: f32) {
+    let y = a.lane.to_f32()*pitch+MAP_AXIS
+    let to = b.lane.to_f32()*pitch+MAP_AXIS
+    let mid = (a.x+b.x)*0.5
+    // Short dashes along one smooth curve, so the pattern keeps its rhythm.
+    let run = std.num.max(b.x-a.x,std.f32.abs(to-y))
+    let count = std.num.clamp((run/9.0).to_u64(),3u64,28u64)
+    let past = ui.canvas.Pt.new(a.x,y)
+    for i in 1..=count*2 {
+        let t = i.to_f32()/(count*2).to_f32()
+        let u = 1.0-t
+        let bow = 3.0*u*t
+        let next = ui.canvas.Pt.new(u*u*u*a.x+bow*u*mid+bow*t*mid+t*t*t*b.x,(u*u*u+bow*u)*y+(bow*t+t*t*t)*to)
+        if i%2 == 1 { c.line(past,next,ui.canvas.StrokeStyle { width: 1.4, ink: azure() }) }
+        past = next
+    }
+}
+
+priv fn map_points(points: [MapPoint], link: SkillLink) -> Option<(MapPoint, MapPoint)> {
+    let a: Option<MapPoint> = .None
+    let b: Option<MapPoint> = .None
+    for p in points {
+        if p.lesson == link.from { a = .Some(p) }
+        if p.lesson == link.to { b = .Some(p) }
+    }
+    if a is .Some(from) && b is .Some(to) { .Some((from,to)) } else { .None }
+}
+
+priv fn map_key(mut v: ui.View<Action>, key: str, star: ui.ImageId, name: str) {
+    v.row(key,ui.Box { w: .Hug, gap: 5.0, align: .Center }) { mut v =>
+        if star.is_none() { v.rect("star",ui.Box { w: .Fixed(21.0), h: .Fixed(21.0) }) } else { v.image("star",ui.Size { w: 21.0, h: 21.0 },star) }
+        v.text("label",name,ink(mut v,13.0,grey(235)))
+    }
+}
+
+priv fn map_line(mut v: ui.View<Action>, key: str, color: ui.Color, dashed: bool, name: str) {
+    v.row(key,ui.Box { w: .Hug, gap: 7.0, align: .Center }) { mut v =>
+        v.row("line",ui.Box { w: .Fixed(25.0), gap: 3.0, align: .Center }) { mut v =>
+            for i in 0..(if dashed { 4u64 } else { 1u64 }) {
+                v.rect("dash$i",ui.Box { w: .Fixed(if dashed { 4.0 } else { 25.0 }), h: .Fixed(2.0), style: v.style(ui.Style { bg: .Some(color) }) })
+            }
+        }
+        v.text("label",name,ink(mut v,13.0,grey(235)))
+    }
+}
+
+priv fn map_entries(s: Desk, mut v: ui.View<Action>, key: str, title: str, lessons: [u64], open: bool) {
+    v.col(key,ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+        v.text("title",title,ink(mut v,12.0,grey(171)))
+        if lessons.is_empty() { v.text("none","Nothing",ink(mut v,13.0,grey(140))) }
+        for i in lessons {
+            let item = s.items[i]
+            let row = v.scope_id().child("entry$i")
+            let tone = if v.hover_within(row) { accent() } else { grey(235) }
+            v.row("entry$i",ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+                v.text_box("number","${i+1}",.Fixed(19.0),.Hug,ink(mut v,13.0,grey(171)))
+                v.text_box("name",if open { item.spec.title.clone() } else { skill_name(item) },.Fill,.Hug,ink(mut v,13.0,tone))
+            }
+            if open { v.on_click(.Open(i)) } else { v.on_click(.Skill(item.spec.knowledge.teaches[0].clone())) }
+        }
+    }
+}
+
+priv fn map_detail(s: Desk, focus: Option<u64>, mut v: ui.View<Action>) {
+    let dim = ink(mut v,13.0,grey(171))
+    v.row("detail",ui.Box { h: .Fixed(172.0), gap: 24.0 }) { mut v =>
+        let .Some(f) = focus else {
+            v.text("tip","Hover over a skill to trace it  ·  Click to keep it selected",dim)
+            return
+        }
+        let item = s.items[f]
+        let k = item.spec.knowledge
+        let before: Vec<u64> = []
+        let uses: Vec<u64> = []
+        let after: Vec<u64> = []
+        for link in s.links {
+            if link.to == f { if link.concept { before.push(link.from) } else { uses.push(link.from) } }
+            if link.from == f && link.concept { after.push(link.to) }
+        }
+        let drills: Vec<u64> = []
+        for i in 0..s.items.len() {
+            let other = s.items[i].spec
+            if other.r#type != "practice" { continue }
+            for tag in k.teaches {
+                if other.knowledge.r#requires.contains(tag) || other.knowledge.assesses.contains(tag) { drills.push(i); break }
+            }
+        }
+        before.sort()
+        uses.sort()
+        after.sort()
+        v.col("about",ui.Box { w: .Fill, gap: 7.0 }) { mut v =>
+            v.text("name",skill_name(item),ink(mut v,17.0,accent()))
+            v.text("lesson","${f+1}  ${item.spec.title}",ink(mut v,13.0,grey(235)))
+            let gaps = missing(item,s.known)
+            let state = if skill_known(s,f) { if skill_proven(s,f) { "Learned and assessed" } else { "Learned, assessment ahead" } }
+                else if gaps.is_empty() { "Ready to start" } else { "Needs ${std.text.join(gaps,", ").replace("#","")}" }
+            v.text("state",state,dim)
+            action(mut v,s.print,"open","Open lesson",false,.Open(f))
+        }
+        v.scroll("before$f",ui.Box { w: .Fill, h: .Fill, gap: 10.0 }) { mut v =>
+            map_entries(s,mut v,"concepts","Builds on",before,false)
+            if !uses.is_empty() { map_entries(s,mut v,"uses","Also uses",uses,false) }
+        }
+        v.scroll("after$f",ui.Box { w: .Fill, h: .Fill }) { mut v => map_entries(s,mut v,"next","Leads to",after,false) }
+        v.scroll("drills$f",ui.Box { w: .Fill, h: .Fill }) { mut v => map_entries(s,mut v,"practice","Practiced in",drills,true) }
+    }
+}
+
+priv fn map_view(s: Desk, width: f32, mut v: ui.View<Action>) {
+    let font = ui.Font.sized(13.0,ui.FACE_USER)
+    let lessons: Vec<u64> = []
+    let widths: Vec<f32> = []
+    let left = MAP_CELL*0.5
+    let step = (width-left*2.0)/std.num.max(1u64,s.items.len()).to_f32()
+    for i in 0..s.items.len() {
+        if s.items[i].spec.knowledge.teaches.is_empty() { continue }
+        let label = v.measure_text(skill_name(s.items[i]),font)
+        lessons.push(i)
+        widths.push(label+MAP_LABEL+8.0)
+        // The last labels need room at the right edge.
+        if i > 0 { step = std.num.max(4.0,std.num.min(step,(width-left-label-12.0)/i.to_f32())) }
+    }
+    let points = skill_layout(s.links,lessons,widths,left,step)
+    let lanes: u64 = 0
+    for p in points { lanes = std.num.max(lanes,p.lane+1) }
+    // Spread the lanes over a tall window. The rest is the header and detail.
+    let pitch = std.num.clamp((v.height()-440.0)/std.num.max(1u64,lanes).to_f32(),MAP_LANE,62.0)
+    let root = ui.key("desk").child("timeline").child("map").child("sky").child("points")
+    let hover: Option<u64> = .None
+    for p in points {
+        if v.hover_within(root.child("lane${p.lane}").child("skill${p.lesson}")) { hover = .Some(p.lesson) }
+    }
+    let focus = if hover.is_some() { hover } else { map_focus(s) }
+    let at = focus ?? s.items.len()
+    let back = if focus.is_some() { skill_reach(s.links,s.items.len(),at,true) } else { Vec.filled<bool>(s.items.len(),false) }
+    let ahead = if focus.is_some() { skill_reach(s.links,s.items.len(),at,false) } else { Vec.filled<bool>(s.items.len(),false) }
+    let used = Vec.filled<bool>(s.items.len(),false)
+    for link in s.links { if !link.concept && link.to == at { used[link.from] = true } }
+    v.row("legend",ui.Box { gap: 16.0, h: .Fixed(25.0), align: .Center }) { mut v =>
+        map_key(mut v,"learned",s.print.pearl,"Learned")
+        map_key(mut v,"proven",s.print.assessment,"Assessed")
+        map_key(mut v,"ready",s.print.point,"Ready")
+        map_key(mut v,"later",s.print.faint,"Later")
+        map_line(mut v,"back",cream(),false,"Builds on")
+        map_line(mut v,"ahead",accent(),false,"Leads to")
+        map_line(mut v,"use",azure(),true,"Also uses")
+    }
+    v.row("scale",ui.Box { h: .Fixed(18.0), align: .Center }) { mut v =>
+        v.rect("lead",ui.Box { w: .Fixed(left) })
+        let i: u64 = 0
+        while i < s.items.len() {
+            let a = i
+            while i < s.items.len() && s.items[i].group == s.items[a].group { i += 1 }
+            let room = (i-a).to_f32()*step
+            let range = "${a+1}–$i"
+            let full = "$range  ${s.items[a].group}"
+            let small = ui.Font.sized(12.0,ui.FACE_USER)
+            let label = if v.measure_text(full,small)+10.0 < room { full } else { range }
+            v.text_box("group$a",label,.Fixed(room),.Hug,ink(mut v,12.0,grey(171)))
+        }
+    }
+    v.scroll("map",ui.Box { h: .Fill }) { mut v =>
+        let height = lanes.to_f32()*pitch
+        v.stack("sky",ui.Box { h: .Fixed(height) }) { mut v =>
+            v.canvas("links",ui.Size { w: width, h: height }) { mut c, _ =>
+                for i in 1..s.items.len() {
+                    if s.items[i].group == s.items[i-1].group { continue }
+                    let x = left+i.to_f32()*step-8.0
+                    c.line(ui.canvas.Pt.new(x,0.0),ui.canvas.Pt.new(x,height),ui.canvas.StrokeStyle { width: 1.0, ink: grey(23) })
+                }
+                // Draw the traced path over the links it leaves behind.
+                for lit in [false,true] {
+                    for link in s.links {
+                        if !link.concept { continue }
+                        let into = back[link.from] && (back[link.to] || link.to == at)
+                        let out = ahead[link.to] && (ahead[link.from] || link.from == at)
+                        if (into || out) != lit { continue }
+                        let .Some((a,b)) = map_points(points,link) else { continue }
+                        map_route(mut c,a,b,pitch,if lit { 2.0 } else { 1.0 },if into { cream() } else if out { accent() } else { grey(62) })
+                    }
+                }
+            }
+            // A canvas holds 256 strokes. Dashes get one of their own.
+            v.canvas("uses",ui.Size { w: width, h: height }) { mut c, _ =>
+                for link in s.links {
+                    if link.concept || link.to != at { continue }
+                    if map_points(points,link) is .Some((a,b)) { map_use(mut c,a,b,pitch) }
+                }
+            }
+            v.col("points",ui.Box { h: .Fill }) { mut v =>
+                for lane in 0..lanes {
+                    v.row("lane$lane",ui.Box { h: .Fixed(pitch) }) { mut v =>
+                        let edge: f32 = 0.0
+                        for n in 0..points.len() {
+                            let p = points[n]
+                            if p.lane != lane { continue }
+                            let i = p.lesson
+                            let near = back[i] || ahead[i] || used[i]
+                            v.rect("skip$i",ui.Box { w: .Fixed(p.x-left-edge) })
+                            v.stack("skill$i",ui.Box { w: .Fixed(p.w), h: .Fill }) { mut v =>
+                                v.row("name",ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: MAP_LABEL, right: 0.0, top: 0.0, bottom: 0.0 } }) { mut v =>
+                                    let tone = if i == at { accent() } else if near || focus.is_none() { grey(245) } else { grey(150) }
+                                    v.row("back",ui.Box { w: .Hug, h: .Hug, style: v.style(ui.Style { bg: .Some(paper()) }) }) { mut v => v.text("text",skill_name(s.items[i]),ink(mut v,13.0,tone)) }
+                                }
+                                let size: f32 = if i == at { 33.0 } else { 21.0 }
+                                let star = if i == at { s.print.beacon } else { map_star(s,i) }
+                                v.col("star",ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: left-size*0.5, right: 0.0, top: MAP_AXIS-size*0.5, bottom: 0.0 } }) { mut v =>
+                                    if star.is_none() { v.rect("image",ui.Box { w: .Fixed(size), h: .Fixed(size) }) } else { v.image("image",ui.Size { w: size, h: size },star) }
+                                }
+                            }
+                            v.describe(0u8,"Lesson ${i+1}, ${s.items[i].spec.title}, teaches ${skill_name(s.items[i])}")
+                            v.on_click(.Skill(s.items[i].spec.knowledge.teaches[0].clone()))
+                            edge = p.x-left+p.w
+                        }
+                    }
+                }
+            }
+        }
+    }
+    map_detail(s,focus,mut v)
+}
+
+test "skill links keep the strongest tie and trace concepts only" {
+    let items: Vec<Lesson> = [
+        sample_lesson("a",[],["#a","#x"],[],[]),
+        sample_lesson("b",["#a","#x"],["#b"],["#a"],["#x"]),
+        sample_lesson("drill",["#b"],[],["#b"],["#b"]),
+        sample_lesson("c",["#b","#a"],["#c"],["#b"],["#a"]),
+        sample_lesson("d",["#c","#b"],["#d"],["#c"],[]),
+    ]
+    let links = skill_links(items)
+    assert links == [
+        SkillLink { from: 0, to: 1, concept: true },
+        SkillLink { from: 1, to: 3, concept: true },
+        SkillLink { from: 0, to: 3, concept: false },
+        SkillLink { from: 3, to: 4, concept: true },
+    ]
+    assert skill_reach(links,5,3,true) == [true,true,false,false,false]
+    assert skill_reach(links,5,1,false) == [false,false,false,true,true]
+}
+
+test "map lanes never cross a point or cover a label" {
+    let links: Vec<SkillLink> = []
+    let lessons: Vec<u64> = []
+    let widths: Vec<f32> = []
+    for i in 0..30u64 {
+        lessons.push(i)
+        widths.push(60.0+(i*37%90).to_f32())
+        if i > 0 { links.push(SkillLink { from: i*7%i, to: i, concept: true }) }
+        if i > 3 { links.push(SkillLink { from: i/3, to: i, concept: true }) }
+    }
+    let points = skill_layout(links,lessons,widths,17.0,14.0)
+    assert points.len() == 30
+    for link in links {
+        let .Some((a,b)) = map_points(points,link) else { assert false; return }
+        assert a.x < b.x
+        for p in points {
+            if p.lane == b.lane && p.lesson != a.lesson && p.lesson != b.lesson { assert p.x < a.x || p.x > b.x }
+        }
+    }
+    for p in points {
+        for q in points {
+            if p.lane == q.lane && p.lesson < q.lesson { assert p.x+p.w < q.x }
+        }
+    }
+}
