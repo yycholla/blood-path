@@ -161,7 +161,7 @@ def lesson(day, part, title, page, puzzle_input):
     open_ = len(arts) >= part
     kind = "str" if day in TEXT_ANSWER else "i64" if day in SIGNED else "u64"
     link = f"{SITE}/day/{day}".removeprefix("https://")
-    steps = (f"Edit `solve` in exercise.blood. **Run tests** checks the examples, then runs your puzzle input and prints the answer.\n\n"
+    steps = (f"Edit `solve` in exercise.blood. **Run tests** checks the examples, then runs your puzzle input, prints the answer and records its average runtime.\n\n"
              f"Enter it at {link}")
     if open_:
         body, question = markdown(arts[part - 1])
@@ -212,17 +212,7 @@ tests = "exercise_tests.blood"
 inputs = [{names}]
 """)
     write(here / "package.blood", 'Package { name: "lab", entry: "lab.main" }\n')
-    write(here / "main.blood", """namespace lab
-
-// Prints the answer for your own puzzle input. Try: blood run --release
-pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
-    provide { std.sys.Host } {
-        let input = std.sys.Fs.read_text("../input.txt")?
-        std.sys.Stdio.write_out("${solve(input)}\\n")?
-    }
-    0
-}
-""")
+    write(here / "main.blood", (ROOT / "runner.txt").read_text())
     code = here / "exercise.blood"
     if not code.exists():
         zero = '""' if kind == "str" else "0"

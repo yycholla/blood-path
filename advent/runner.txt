@@ -1,0 +1,39 @@
+namespace lab
+
+// Prints the answer for your own puzzle input, then the average time solve
+// takes. Try: blood run --release
+// Sync and the app rewrite this file, so keep your own code in exercise.blood.
+
+priv const FEWEST: u64 = 10
+priv const MOST: u64 = 100
+// Aim for one second of timing. Give up when the fewest runs need over 20.
+priv const AIM_NS: u64 = 1000000000
+priv const LIMIT_NS: u64 = 20000000000
+
+pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
+    provide { std.sys.Host } {
+        let input = std.sys.Fs.read_text("../input.txt")?
+        // The first run warms up and decides how many timed runs fit.
+        let begin = std.perf.now_ns()
+        let answer = solve(input)
+        let first = std.num.max(1,std.perf.now_ns()-begin)
+        std.sys.Stdio.write_out("$answer\n")?
+        if first > LIMIT_NS/FEWEST {
+            std.sys.Stdio.eprintln("runtime: not recorded. One run took ${first/1000000} ms, too slow to repeat $FEWEST times.")
+            return 0
+        }
+        let runs = std.num.clamp(AIM_NS/first,FEWEST,MOST)
+        let total: u64 = 0
+        for _ in 0..runs {
+            // Hidden bounds keep the compiler from reusing an earlier result.
+            let from: u64 = 0
+            let text = input[from.black_box()..input.len().black_box()]
+            let start = std.perf.now_ns()
+            let again = solve(text)
+            total += std.perf.now_ns()-start
+            let _ = (again == answer).black_box()
+        }
+        std.sys.Stdio.eprintln("runtime: ${total/runs} ns average over $runs runs")
+    }
+    0
+}

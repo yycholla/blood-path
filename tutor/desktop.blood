@@ -272,7 +272,7 @@ priv fn execute(mut s: Desk, tests: bool) needs { std.sys.Host, Grammar } fails 
         }
         if s.timeline { refresh_timeline(mut s) }
     }
-    if tests && ok && advent_day(item.relative) > 0 { note = advent_answer(item.path) }
+    if tests && ok && advent_day(item.relative) > 0 { note = advent_answer(s.root,item.path,mut s.progress,item.relative) }
     s.status = if ok { if tests { "Tests passed" } else { "Check passed" } } else { "Needs work" }
     s.success = ok
     s.output = if !advice.is_empty() { move advice } else if tests { terminal_text("${test_output(result.stdout,result.stderr,ok)}$note") }

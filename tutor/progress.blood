@@ -1,7 +1,7 @@
 namespace tutor
 
 @derive(std.Json)
-priv struct Evidence { priv lesson: str, priv passed: bool, priv learned: Vec<str> }
+priv struct Evidence { priv lesson: str, priv passed: bool, priv learned: Vec<str>, priv runtime: Option<Runtime> = .None }
 @derive(std.Json)
 priv struct Progress { priv version: u64, priv results: Vec<Evidence> }
 
@@ -35,9 +35,13 @@ priv fn record(root: str, mut state: Progress, id: str, taught: Vec<str>, ok: bo
     if !found {
         next.results.push(Evidence { lesson: id.clone(), passed: ok, learned: if ok { taught.clone() } else { [] } })
     }
-    std.sys.Fs.make_dir_all("$root/.progress")?
-    std.sys.write_text("$root/.progress/progress.json", std.json.encode(next))?
+    save_progress(root,next)?
     state = move next
+}
+
+priv fn save_progress(root: str, state: Progress) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("$root/.progress")?
+    std.sys.write_text("$root/.progress/progress.json", std.json.encode(state))?
 }
 
 test "persist results by lesson path and retain knowledge after a failed retry" {
