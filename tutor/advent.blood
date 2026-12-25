@@ -89,8 +89,10 @@ priv fn winter_banner(s: Desk, mut v: ui.View<Action>, width: f32) {
     }
 }
 
-// Run the learner's program on their own input once the examples pass.
-priv fn advent_answer(path: str) -> str needs { std.sys.Process } {
+// Run the learner's program on their own input once the examples pass, then
+// store its average runtime with the puzzle.
+priv fn advent_answer(root: str, path: str, mut state: Progress, id: str) -> str needs { std.sys.Process, std.sys.Fs } {
+    refresh_runner(root,path)
     let cmd = std.sys.command("blood")
     cmd.cwd = path.clone()
     cmd.args = ["run","--release"]
@@ -99,7 +101,7 @@ priv fn advent_answer(path: str) -> str needs { std.sys.Process } {
         std.sys.IoError { .. } => return "\n\nYour puzzle input took longer than 30 seconds. Look for repeated work, or run blood run --release in the part folder."
     }
     if result.status != .Code(0) { return "\n\nThe examples pass, but your puzzle input failed.\n${result.stderr.trim()}" }
-    "\n\nYour puzzle answer: ${result.stdout.trim()}"
+    "\n\nYour puzzle answer: ${result.stdout.trim()}${time_note(root,mut state,id,result.stderr)}"
 }
 
 // ./learn advent 7 opens a day at its first unfinished part.

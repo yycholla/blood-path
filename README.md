@@ -41,7 +41,8 @@ Run `./learn advent` for a winter edition of the workspace, or `./learn advent 7
 
 - The first run asks for your adventofcode.com session cookie and saves it in ~/.config/adventofcode/session, readable only by you. Use `./learn advent login` to replace it. An expired login asks again.
 - [advent/sync](advent/sync) downloads puzzles, examples and your input. It caches every page and never overwrites exercise.blood. Tests are only written once, or when part two unlocks.
-- Write `solve` in exercise.blood. **My code** lights one bulb for each example it gets right. **Run tests** checks the examples, then runs `blood run --release` on your input and prints the answer. Enter it on the site yourself, then choose **Sync** to unlock part two.
+- Write `solve` in exercise.blood. **My code** lights one bulb for each example it gets right. **Run tests** checks the examples, then runs `blood run --release` on your input and prints the answer with its average runtime. Enter it on the site yourself, then choose **Sync** to unlock part two.
+- The average covers 10 to 100 release runs of `solve` on your input, after one warm-up run. Faster solutions get more runs. Reading the file is not counted. The latest average is stored with the puzzle in advent/.progress/progress.json and shown beside its day and part. A solution that takes over two seconds per run, or prints with `dbg`, still gives its answer but keeps the earlier record. `blood run --release` in a part folder shows the timing without storing it. The harness is [advent/runner.txt](advent/runner.txt).
 - Examples for part two of days 3 to 12 are guessed from the page when it unlocks. The test file says so. Check them against the puzzle.
 - `./learn advent terminal` opens the same days in the terminal tutor. Run `advent/sync` to add newly released days.
 - Puzzle text and inputs belong to Advent of Code. advent/.gitignore keeps them out of a repository.

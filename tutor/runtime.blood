@@ -1,0 +1,111 @@
+namespace tutor
+
+// Timing for Advent of Code answers. advent/runner.txt becomes main.blood in
+// each part. It runs solve 10 to 100 times and reports the average on stderr.
+
+@derive(Copy, std.Json)
+priv struct Runtime { priv average_ns: u64, priv runs: u64 }
+
+priv const RUNTIME_MARK: str = "runtime: "
+
+/// Three significant digits in the largest unit that keeps the value above one.
+priv fn duration_text(ns: u64) -> str {
+    if ns < 1000 { return "$ns ns" }
+    let (unit,name) = if ns < 1000000 { (1000u64,"µs") } else if ns < 1000000000 { (1000000u64,"ms") } else { (1000000000u64,"s") }
+    let whole = ns/unit
+    let part = ns%unit*100/unit
+    if whole >= 100 { return "$whole $name" }
+    if whole >= 10 { return "$whole.${part/10} $name" }
+    "$whole.${part/10}${part%10} $name"
+}
+
+priv fn runtime_line(stderr: str) -> Option<str> {
+    for line in stderr.lines() { if after(line,RUNTIME_MARK) is .Some(rest) { return .Some(move rest) } }
+    .None
+}
+
+// Reads "56414 ns average over 100 runs".
+priv fn parse_runtime(line: str) -> Option<Runtime> {
+    let words = line.split(" ")
+    if words.len() != 6 || words[1] != "ns" { return .None }
+    let average_ns = std.num.parse_u64(words[0]) ?? return .None
+    let runs = std.num.parse_u64(words[4]) ?? return .None
+    .Some(Runtime { average_ns, runs })
+}
+
+priv fn runtime_of(state: Progress, id: str) -> Option<Runtime> {
+    for row in state.results { if row.lesson == id { return row.runtime } }
+    .None
+}
+
+priv fn record_runtime(root: str, mut state: Progress, id: str, time: Runtime) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let next = state.clone()
+    for row in mut next.results { if row.lesson == id { row.runtime = .Some(time) } }
+    save_progress(root,next)?
+    state = move next
+}
+
+// Describe the timing of a finished run and keep it with the puzzle's progress.
+priv fn time_note(root: str, mut state: Progress, id: str, stderr: str) -> str needs { std.sys.Fs } {
+    let line = runtime_line(stderr) ?? return "\nRuntime not recorded. main.blood could not be updated. Check write permissions."
+    let time = parse_runtime(line) ?? return "\nRuntime $line"
+    let shown = "\nAverage runtime: ${duration_text(time.average_ns)} over ${time.runs} runs"
+    // dbg writes to the same stream and would dominate the measurement.
+    if stderr.starts_with("exercise.blood:") || stderr.contains("\nexercise.blood:") { return "$shown. Not recorded, because printing with dbg slows it down. Remove those lines and run the tests again." }
+    if runtime_of(state,id) is .Some(old) { shown.push(". Last time: ${duration_text(old.average_ns)}") }
+    record_runtime(root,mut state,id,time) catch { std.sys.IoError { .. } => { shown.push(". Could not save it. Check write permissions.") } }
+    move shown
+}
+
+// Workspaces made before timing existed get the current runner here. If this
+// fails, the old one still prints the answer and time_note reports the gap.
+priv fn refresh_runner(root: str, path: str) needs { std.sys.Fs } {
+    let runner = read("$root/runner.txt")
+    if runner.is_empty() || read("$path/main.blood") == runner { return }
+    std.sys.write_text("$path/main.blood",runner) catch { std.sys.IoError { .. } => return }
+}
+
+test "durations keep three digits" {
+    assert duration_text(850) == "850 ns" && duration_text(56414) == "56.4 µs"
+    assert duration_text(1050000) == "1.05 ms" && duration_text(123456789) == "123 ms" && duration_text(1500000000) == "1.50 s"
+}
+
+test "a runtime is stored with its puzzle and survives a failed retry" {
+    provide { std.sys.MemFs } {
+        let id = "modules/day01/part1"
+        std.sys.Fs.make_dir_all(".progress")?
+        std.sys.write_text(".progress/progress.json","{\"version\":1,\"results\":[{\"lesson\":\"$id\",\"passed\":true,\"learned\":[]}]}")?
+        let state = load_progress(".")?
+        assert runtime_of(state,id) is .None
+        assert time_note(".",mut state,id,"runtime: 56414 ns average over 100 runs\n") == "\nAverage runtime: 56.4 µs over 100 runs"
+        assert time_note(".",mut state,id,"runtime: 2000 ns average over 50 runs\n").ends_with("Last time: 56.4 µs")
+        // Neither of these replaces the record.
+        assert time_note(".",mut state,id,"exercise.blood:3: n = 1\nruntime: 9000 ns average over 10 runs\n").contains("Not recorded")
+        assert time_note(".",mut state,id,"runtime: not recorded. One run took 4100 ms, too slow to repeat 10 times.\n").contains("4100 ms")
+        record(".",mut state,id,[],false)?
+        let .Some(kept) = runtime_of(load_progress(".")?,id) else { assert false; return }
+        assert kept.average_ns == 2000 && kept.runs == 50
+    }
+}
+
+test "passing a puzzle runs the input, prints the answer and records the time" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer tmp.close_quiet()
+        let root = tmp.path()
+        let id = "modules/day01/part1"
+        let path = "$root/$id"
+        std.sys.Fs.make_dir_all(path)?
+        std.sys.write_text("$root/runner.txt",read("${std.sys.Env.var("BLOODPATH_COURSE") ?? ".."}/advent/runner.txt"))?
+        std.sys.write_text("$root/modules/day01/input.txt","abc\n")?
+        std.sys.write_text("$path/package.blood","Package { name: \"lab\", entry: \"lab.main\" }\n")?
+        std.sys.write_text("$path/main.blood","an older runner")?
+        std.sys.write_text("$path/exercise.blood","namespace lab\npub fn solve(input: str) -> u64 { input.len() }\n")?
+        let state = Progress { version: 1, results: [] }
+        record(root,mut state,id,[],true)?
+        let note = advent_answer(root,path,mut state,id)
+        assert note.contains("Your puzzle answer: 4\nAverage runtime: ")
+        let .Some(saved) = runtime_of(load_progress(root)?,id) else { assert false; return }
+        assert saved.runs == 100
+    }
+}

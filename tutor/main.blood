@@ -88,7 +88,7 @@ priv fn check(root: str, item: Lesson, mut state: Progress) -> str needs { std.s
     if ok && item.spec.r#type == "practice" {
         return "✓ Practice complete. Press n to continue.\n\n${read("$path/${item.spec.content.practice}")}"
     }
-    if ok { return "✓ Passed. ${if advent_day(item.relative) > 0 { advent_answer(item.path) } else { "Learned ${std.text.join(item.spec.knowledge.teaches, " ")}" }}\nPress n to continue.\n\n${read("$path/${item.spec.content.practice}")}" }
+    if ok { return "✓ Passed. ${if advent_day(item.relative) > 0 { advent_answer(root,item.path,mut state,item.relative) } else { "Learned ${std.text.join(item.spec.knowledge.teaches, " ")}" }}\nPress n to continue.\n\n${read("$path/${item.spec.content.practice}")}" }
     test_output(result.stdout,result.stderr,ok)
 }
 
